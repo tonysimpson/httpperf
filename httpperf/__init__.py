@@ -1097,7 +1097,7 @@ class Engine:
     def __init__(
         self,
         *,
-        max_host_connections=0,
+        max_host_connections=100,
         max_total_connections=0,
         max_idle_connections=1000,
         buffer_size=16384,

@@ -196,7 +196,7 @@ class Worker:
         self.loop = uvloop.new_event_loop() if uvloop else asyncio.new_event_loop()
         asyncio.set_event_loop(self.loop)
         cap = share(args.connections[0], args.workers, index) if args.rate else 0
-        self.engine = httpperf.Engine(max_total_connections=cap)
+        self.engine = httpperf.Engine(max_host_connections=0, max_total_connections=cap)
         self.session = httpperf.Session(
             engine=self.engine, http_version=HTTP_VERSIONS[args.http], timeout=args.timeout, verify=not args.insecure
         )

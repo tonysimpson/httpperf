@@ -65,7 +65,17 @@ def test_no_limiter_without_limits():
 
 
 def test_no_engine_limiter_without_limits():
-    assert httpperf.Engine()._ae_loop._limiter_state() is None
+    assert httpperf.Engine(max_host_connections=0)._ae_loop._limiter_state() is None
+
+
+async def test_the_default_engine_caps_a_host_at_100_connections(server):
+    async with httpperf.Session() as s:
+        await s.get(server.url)
+        tasks = slow_requests(s, server.url, 150)
+        assert await until(lambda: waiting(s.engine, server.url) == 50)
+        assert host(s.engine, server.url)["active"] == 100
+        server.release.set()
+        await asyncio.gather(*tasks)
 
 
 async def test_requests_over_the_host_limit_wait(server):
