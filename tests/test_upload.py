@@ -72,6 +72,10 @@ async def test_other_requests_carry_on_while_an_upload_waits(s, server):
     assert (await upload).body == b"a"
 
 
+@pytest.mark.skipif(
+    getattr(httpperf._httpperf, "libcurl_version_num", 0x080700) < 0x080700,
+    reason="before libcurl 8.7, a short upload waits for the rest until the timeout",
+)
 async def test_an_iterable_shorter_than_its_content_length_fails_without_waiting(s, server):
     with pytest.raises(httpperf.RequestError) as failure:
         await s.post(server.url, data=iter([b"hello"]), headers={"Content-Length": "10"}, timeout=5)
