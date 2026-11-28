@@ -1459,7 +1459,12 @@ static void handshake(conn *k) {
 
 static void start_tls(conn *k) {
     k->ssl = hx_tls_new(&k->client->tls, k->tls, k->req->host, k->session_key, k);
-    if (k->ssl == NULL || SSL_set_fd(k->ssl, k->fd) != 1 ||
+    if (k->ssl == NULL) {
+        k->tls_detail = "can't check the certificate against this host";
+        fail(k, HX_ERR_TLS, 0);
+        return;
+    }
+    if (SSL_set_fd(k->ssl, k->fd) != 1 ||
         (k->req->h1_required && SSL_set_alpn_protos(k->ssl, (const uint8_t *)"\x08http/1.1", 9) != 0)) {
         fail(k, HX_ERR_NOMEM, 0);
         return;

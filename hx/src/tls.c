@@ -167,11 +167,11 @@ static SSL *new_ssl(SSL_CTX *ctx, const hx_tls_ctx *x, const char *host) {
     }
     if (x->verify) {
         X509_VERIFY_PARAM *param = SSL_get0_param(ssl);
-        if (ip) {
-            X509_VERIFY_PARAM_set1_ip_asc(param, host);
-        } else {
-            X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-            X509_VERIFY_PARAM_set1_host(param, host, 0);
+        X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+        if ((ip ? X509_VERIFY_PARAM_set1_ip_asc(param, host) : X509_VERIFY_PARAM_set1_host(param, host, 0)) != 1) {
+            ERR_clear_error();
+            SSL_free(ssl);
+            return NULL;
         }
     }
     return ssl;

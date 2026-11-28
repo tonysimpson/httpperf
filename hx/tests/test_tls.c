@@ -343,6 +343,40 @@ static void test_a_host_with_a_trailing_dot_passes_verification(void) {
     finish_client(c);
 }
 
+static int listen_on_ipv6_loopback(int *port) {
+    int listener = socket(AF_INET6, SOCK_STREAM, 0);
+    struct sockaddr_in6 addr = {.sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT};
+    socklen_t len = sizeof(addr);
+    if (listener < 0 || bind(listener, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(listener, 8) != 0) {
+        if (listener >= 0) {
+            close(listener);
+        }
+        return -1;
+    }
+    getsockname(listener, (struct sockaddr *)&addr, &len);
+    *port = ntohs(addr.sin6_port);
+    return listener;
+}
+
+static void test_an_ip_with_a_zone_is_still_checked_against_the_certificate(void) {
+    int port;
+    int listener = listen_on_ipv6_loopback(&port);
+    if (listener < 0) {
+        printf("skipped %s: no IPv6\n", __func__);
+        return;
+    }
+    pthread_t t;
+    pthread_create(&t, NULL, server, (void *)(intptr_t)listener);
+    pthread_detach(t);
+    hx_client *c = client(0);
+    hx_request r = get("/");
+    r.host = "::1%1";
+    r.port = (uint16_t)port;
+    outcome o = fetch(c, r);
+    CHECK(o.done == 1 && o.last.error == HX_ERR_TLS);
+    finish_client(c);
+}
+
 static void test_an_untrusted_server_is_fine_without_verification(void) {
     hx_client *c = client(0);
     hx_request r = get("/");
@@ -497,6 +531,7 @@ int main(void) {
     test_a_request_to_a_trusted_server_succeeds();
     test_the_handshake_is_timed_after_the_connect();
     test_a_host_with_a_trailing_dot_passes_verification();
+    test_an_ip_with_a_zone_is_still_checked_against_the_certificate();
     test_an_untrusted_server_fails_verification();
     test_an_untrusted_server_is_fine_without_verification();
     test_ca_certificates_can_be_given_as_pem();
