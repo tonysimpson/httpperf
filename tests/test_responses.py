@@ -5,6 +5,12 @@ import pytest
 
 import httpperf
 
+unsolicited_coding_accepted_before_curl_8_14 = pytest.mark.xfail(
+    getattr(httpperf._httpperf, "libcurl_version_num", 0x080E00) < 0x080E00,
+    reason="libcurl before 8.14 passes a gzip transfer coding through",
+    strict=True,
+)
+
 
 def reply(wire, head, body=b""):
     wire.reply = head.replace(b"\n", b"\r\n") + b"\r\n" + body
@@ -155,14 +161,18 @@ async def test_stacked_gzip_that_expands_too_far_is_a_request_error(wire, s):
         await s.get(wire.url)
 
 
+@unsolicited_coding_accepted_before_curl_8_14
 async def test_gzip_as_a_transfer_coding_is_a_request_error(wire, s):
+    wire.close_after_reply = True
     body = gzip.compress(b"hello")
     reply(wire, b"HTTP/1.1 200 OK\nTransfer-Encoding: gzip\n", body)
     with pytest.raises(httpperf.RequestError):
         await s.get(wire.url)
 
 
+@unsolicited_coding_accepted_before_curl_8_14
 async def test_gzip_then_chunked_as_transfer_codings_is_a_request_error(wire, s):
+    wire.close_after_reply = True
     body = gzip.compress(b"hello")
     chunked = b"%x\r\n%s\r\n0\r\n\r\n" % (len(body), body)
     reply(wire, b"HTTP/1.1 200 OK\nTransfer-Encoding: gzip, chunked\n", chunked)
