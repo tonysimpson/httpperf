@@ -169,3 +169,63 @@ async def test_an_upload_can_be_retried_after_a_closed_connection(s, big_file):
         await s.post(server.url, data=big_file)
     big_file.seek(0)
     assert (await s.post(server.url, data=big_file)).body == b"ok"
+
+
+TOO_BIG = b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 7\r\n%s\r\ntoo big"
+
+
+class EarlyReplyServer:
+    def __init__(self, close):
+        self.close = close
+        self.connections = 0
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = "http://127.0.0.1:%d/" % self.listener.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            connection, _ = self.listener.accept()
+            self.connections += 1
+            threading.Thread(target=self.handle, args=(connection,), daemon=True).start()
+
+    def handle(self, connection):
+        connection.settimeout(5)
+        with connection, connection.makefile("rb") as reader:
+            while (length := DroppingServer.read_head(None, reader)) is not None:
+                if length < len(BIG):
+                    reader.read(length)
+                    connection.sendall(OK)
+                    continue
+                connection.sendall(TOO_BIG % (b"Connection: close\r\n" if self.close else b""))
+                if self.close:
+                    while reader.read(65536):
+                        pass
+                    return
+                reader.read(length)
+
+
+async def test_a_reply_before_a_file_upload_ends_is_delivered(s, big_file):
+    server = EarlyReplyServer(close=True)
+    assert (await s.post(server.url, data=big_file)).status_code == 413
+
+
+async def test_a_reply_before_an_iterable_upload_ends_is_delivered(s):
+    server = EarlyReplyServer(close=True)
+    assert (await s.post(server.url, data=pieces(), headers={"Content-Length": str(len(BIG))})).status_code == 413
+
+
+async def test_a_reply_before_an_in_memory_upload_ends_is_delivered(s):
+    server = EarlyReplyServer(close=True)
+    assert (await s.post(server.url, data=BIG)).status_code == 413
+
+
+async def test_a_request_after_an_early_reply_that_closes_succeeds(s, big_file):
+    server = EarlyReplyServer(close=True)
+    await s.post(server.url, data=big_file)
+    assert (await s.get(server.url)).body == b"ok"
+
+
+async def test_a_request_after_an_early_reply_that_keeps_the_connection_succeeds(s, big_file):
+    server = EarlyReplyServer(close=False)
+    await s.post(server.url, data=big_file)
+    assert (await s.get(server.url)).body == b"ok"

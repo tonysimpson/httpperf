@@ -94,6 +94,14 @@ static int on_frame(nghttp2_session *ng, const nghttp2_frame *frame, void *user)
         nghttp2_submit_headers(ng, NGHTTP2_FLAG_NONE, frame->hd.stream_id, NULL, &status, 1, NULL);
         return 0;
     }
+    if (s != NULL && frame->hd.type == NGHTTP2_HEADERS && strcmp(s->path, "/early") == 0) {
+        s->body = "too big";
+        s->len = 7;
+        nghttp2_nv status = {(uint8_t *)":status", (uint8_t *)"413", 7, 3, 0};
+        nghttp2_data_provider2 body = {.source.ptr = s, .read_callback = send_body};
+        nghttp2_submit_response2(ng, frame->hd.stream_id, &status, 1, &body);
+        return 0;
+    }
     if (s == NULL || !(frame->hd.flags & NGHTTP2_FLAG_END_STREAM)) {
         return 0;
     }
@@ -122,6 +130,10 @@ static int on_frame(nghttp2_session *ng, const nghttp2_frame *frame, void *user)
 static int on_sent(nghttp2_session *ng, const nghttp2_frame *frame, void *user) {
     stream *s = nghttp2_session_get_stream_user_data(ng, frame->hd.stream_id);
     if (s != NULL && frame->hd.type == NGHTTP2_HEADERS && strcmp(s->path, "/cut") == 0) {
+        nghttp2_submit_rst_stream(ng, NGHTTP2_FLAG_NONE, frame->hd.stream_id, NGHTTP2_NO_ERROR);
+    }
+    if (s != NULL && frame->hd.type == NGHTTP2_DATA && (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) &&
+        strcmp(s->path, "/early") == 0) {
         nghttp2_submit_rst_stream(ng, NGHTTP2_FLAG_NONE, frame->hd.stream_id, NGHTTP2_NO_ERROR);
     }
     return 0;
@@ -511,6 +523,22 @@ static void test_a_server_hanging_up_mid_upload_fails_the_request(void) {
     finish_client(c);
 }
 
+static void test_a_reply_before_the_upload_ends_is_delivered(void) {
+    hx_client *c = client(0);
+    outcome o = upload_to(c, "/early", -1, 1000000, 4096);
+    CHECK(o.done == 1 && o.last.error == HX_OK && o.status == 413);
+    finish_client(c);
+}
+
+static void test_the_connection_is_used_again_after_an_early_reply(void) {
+    hx_client *c = client(0);
+    upload_to(c, "/early", -1, 1000000, 4096);
+    int before = server_connections;
+    outcome o = fetch(c, get("/"));
+    CHECK(o.status == 200 && server_connections == before);
+    finish_client(c);
+}
+
 static void test_cancelled_paused_streams_give_back_the_connection_window(void) {
     hx_client *c = client(0);
     hx_request r = get("/huge");
@@ -553,6 +581,8 @@ int main(void) {
     test_an_upload_asks_for_each_piece();
     test_an_upload_shares_the_connection_with_other_requests();
     test_a_server_hanging_up_mid_upload_fails_the_request();
+    test_a_reply_before_the_upload_ends_is_delivered();
+    test_the_connection_is_used_again_after_an_early_reply();
     test_cancelled_paused_streams_give_back_the_connection_window();
     test_a_reset_with_no_error_before_the_end_is_an_error();
     int64_t end = clock_ns(NULL) + 3000000000;
