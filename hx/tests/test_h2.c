@@ -105,6 +105,17 @@ static int on_frame(nghttp2_session *ng, const nghttp2_frame *frame, void *user)
     if (s == NULL || !(frame->hd.flags & NGHTTP2_FLAG_END_STREAM)) {
         return 0;
     }
+    if (strcmp(s->path, "/many-headers") == 0) {
+        static char value[1001];
+        static nghttp2_nv many[401];
+        memset(value, 'a', 1000);
+        many[0] = (nghttp2_nv){(uint8_t *)":status", (uint8_t *)"200", 7, 3, 0};
+        for (int i = 1; i < 401; i++) {
+            many[i] = (nghttp2_nv){(uint8_t *)"x-a", (uint8_t *)value, 3, 1000, 0};
+        }
+        nghttp2_submit_response2(ng, frame->hd.stream_id, many, 401, NULL);
+        return 0;
+    }
     static char big[100000];
     static char huge[2 << 20];
     memset(big, 'x', sizeof(big));
@@ -177,7 +188,11 @@ static void *serve_one(void *arg) {
     nghttp2_session_callbacks_set_on_data_chunk_recv_callback(cb, on_data);
     nghttp2_session_callbacks_set_on_frame_send_callback(cb, on_sent);
     nghttp2_session *ng;
-    nghttp2_session_server_new(&ng, cb, NULL);
+    nghttp2_option *option;
+    nghttp2_option_new(&option);
+    nghttp2_option_set_max_send_header_block_length(option, 1 << 20);
+    nghttp2_session_server_new2(&ng, cb, NULL, option);
+    nghttp2_option_del(option);
     nghttp2_session_callbacks_del(cb);
     nghttp2_submit_settings(ng, NGHTTP2_FLAG_NONE, NULL, 0);
     refusing = false;
@@ -539,6 +554,13 @@ static void test_the_connection_is_used_again_after_an_early_reply(void) {
     finish_client(c);
 }
 
+static void test_a_head_over_the_limit_is_an_error(void) {
+    hx_client *c = client(0);
+    outcome o = fetch(c, get("/many-headers"));
+    CHECK(o.done == 1 && o.last.error == HX_ERR_PROTOCOL);
+    finish_client(c);
+}
+
 static void test_cancelled_paused_streams_give_back_the_connection_window(void) {
     hx_client *c = client(0);
     hx_request r = get("/huge");
@@ -583,6 +605,7 @@ int main(void) {
     test_a_server_hanging_up_mid_upload_fails_the_request();
     test_a_reply_before_the_upload_ends_is_delivered();
     test_the_connection_is_used_again_after_an_early_reply();
+    test_a_head_over_the_limit_is_an_error();
     test_cancelled_paused_streams_give_back_the_connection_window();
     test_a_reset_with_no_error_before_the_end_is_an_error();
     int64_t end = clock_ns(NULL) + 3000000000;

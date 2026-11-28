@@ -200,6 +200,8 @@ static int respond(h3_stream *s) {
     } else if (strcmp(s->path, "/count") == 0) {
         snprintf(s->text, sizeof(s->text), "%zu", s->received);
         s->body = s->text;
+    } else if (strcmp(s->path, "/many-headers") == 0) {
+        s->body = "";
     } else if (strcmp(s->path, "/resumed") == 0) {
         s->body = SSL_session_reused(s->owner->ssl) ? "1" : "0";
     } else {
@@ -208,6 +210,16 @@ static int respond(h3_stream *s) {
     }
     if (s->len == 0) {
         s->len = strlen(s->body);
+    }
+    if (strcmp(s->path, "/many-headers") == 0) {
+        static char value[1001];
+        static nghttp3_nv many[401];
+        memset(value, 'a', 1000);
+        many[0] = header(":status", "200");
+        for (int i = 1; i < 401; i++) {
+            many[i] = header("x-a", value);
+        }
+        return nghttp3_conn_submit_response(s->owner->http, s->id, many, 401, NULL);
     }
     char length[32];
     snprintf(length, sizeof(length), "%zu", s->len);

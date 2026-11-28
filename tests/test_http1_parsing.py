@@ -1,4 +1,6 @@
 import re
+import socket
+import threading
 
 import pytest
 
@@ -76,3 +78,24 @@ async def test_whitespace_after_the_status_line_is_rejected(wire, s):
     wire.reply = b"HTTP/1.1 200 OK\r\n X-A: b\r\nContent-Length: 2\r\n\r\nok"
     with pytest.raises(httpperf.RequestError):
         await s.get(wire.url)
+
+
+def endless_headers(listener):
+    connection, _ = listener.accept()
+    with connection:
+        connection.recv(65536)
+        try:
+            connection.sendall(b"HTTP/1.1 200 OK\r\n")
+            while True:
+                connection.sendall(b"X-A: " + b"a" * 1000 + b"\r\n")
+        except OSError:
+            pass
+
+
+async def test_headers_that_never_end_are_an_error(s):
+    listener = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=endless_headers, args=(listener,), daemon=True).start()
+    with pytest.raises(httpperf.RequestError) as caught:
+        await s.get("http://127.0.0.1:%d/" % listener.getsockname()[1], timeout=10)
+    listener.close()
+    assert not isinstance(caught.value, httpperf.Timeout)

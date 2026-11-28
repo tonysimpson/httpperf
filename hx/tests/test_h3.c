@@ -346,6 +346,13 @@ static void test_a_post_with_a_fixed_body_sends_it(void) {
     finish_client(c);
 }
 
+static void test_a_head_over_the_limit_is_an_error(void) {
+    hx_client *c = client(0);
+    outcome o = fetch(c, get("/many-headers"));
+    CHECK(o.done == 1 && o.last.error == HX_ERR_PROTOCOL);
+    finish_client(c);
+}
+
 static void test_a_server_hanging_up_fails_the_request(void) {
     hx_client *c = client(0);
     outcome o = fetch(c, get("/hang-up"));
@@ -457,6 +464,7 @@ int main(void) {
     test_an_upload_asks_for_each_piece();
     test_a_post_with_a_fixed_body_sends_it();
     test_a_server_hanging_up_fails_the_request();
+    test_a_head_over_the_limit_is_an_error();
     test_an_untrusted_certificate_fails_verification();
     test_nothing_listening_fails_the_request();
     test_a_server_that_never_answers_times_out_connecting();

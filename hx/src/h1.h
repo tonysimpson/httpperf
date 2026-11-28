@@ -19,6 +19,8 @@ typedef struct {
     int64_t upload_size;
 } hx_h1_request;
 
+#define HX_MAX_HEAD (300 * 1024)
+
 #define HX_H1_NO_UPLOAD (-2)
 #define HX_H1_CHUNKED (-1)
 

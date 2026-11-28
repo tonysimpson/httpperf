@@ -1611,8 +1611,8 @@ static bool is_name(const uint8_t *name, size_t len, const char *want) {
     return len == strlen(want) && memcmp(name, want, len) == 0;
 }
 
-static bool stream_header(conn *k, struct hx_req *q, const uint8_t *name, size_t namelen, const uint8_t *value,
-                          size_t valuelen) {
+static hx_error stream_header(conn *k, struct hx_req *q, const uint8_t *name, size_t namelen, const uint8_t *value,
+                              size_t valuelen) {
     if (is_name(name, namelen, ":status")) {
         if (q->times[HX_T_FIRST_BYTE] == 0) {
             q->times[HX_T_FIRST_BYTE] = now(k->client);
@@ -1621,10 +1621,15 @@ static bool stream_header(conn *k, struct hx_req *q, const uint8_t *name, size_t
         q->h2_status = valuelen == 3 ? (value[0] - '0') * 100 + (value[1] - '0') * 10 + (value[2] - '0') : 0;
         int n = snprintf(line, sizeof(line), "HTTP/%d %d \r\n", k->http == HX_HTTP3 ? 3 : 2, q->h2_status);
         q->h2_head.len = 0;
-        return hx_buf_append(&q->h2_head, line, (size_t)n);
+        return hx_buf_append(&q->h2_head, line, (size_t)n) ? HX_OK : HX_ERR_NOMEM;
+    }
+    if (q->h2_head.len + namelen + valuelen + 4 > HX_MAX_HEAD) {
+        return HX_ERR_PROTOCOL;
     }
     return hx_buf_append(&q->h2_head, (const char *)name, namelen) && hx_buf_append(&q->h2_head, ": ", 2) &&
-           hx_buf_append(&q->h2_head, (const char *)value, valuelen) && hx_buf_append(&q->h2_head, "\r\n", 2);
+                   hx_buf_append(&q->h2_head, (const char *)value, valuelen) && hx_buf_append(&q->h2_head, "\r\n", 2)
+               ? HX_OK
+               : HX_ERR_NOMEM;
 }
 
 static int h2_on_header(nghttp2_session *ng, const nghttp2_frame *frame, const uint8_t *name, size_t namelen,
@@ -1636,8 +1641,9 @@ static int h2_on_header(nghttp2_session *ng, const nghttp2_frame *frame, const u
     if (q == NULL || q->headers_seen) {
         return 0;
     }
-    if (!stream_header(user, q, name, namelen, value, valuelen)) {
-        q->h2_error = HX_ERR_NOMEM;
+    hx_error error = stream_header(user, q, name, namelen, value, valuelen);
+    if (error != HX_OK) {
+        q->h2_error = error;
         return NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
     }
     return 0;
@@ -2115,8 +2121,9 @@ static void h3_on_header(void *user, void *stream, const uint8_t *name, size_t n
     if (q->done || q->headers_seen || q->h2_error != HX_OK) {
         return;
     }
-    if (!stream_header(user, q, name, namelen, value, valuelen)) {
-        stream_reset(user, q, HX_ERR_NOMEM);
+    hx_error error = stream_header(user, q, name, namelen, value, valuelen);
+    if (error != HX_OK) {
+        stream_reset(user, q, error);
     }
 }
 

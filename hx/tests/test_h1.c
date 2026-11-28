@@ -228,6 +228,22 @@ static void test_whitespace_after_the_status_line_is_an_error(void) {
     CHECK(parse("HTTP/1.1 200 OK\r\n X-A: b\r\nContent-Length: 0\r\n\r\n", 1000, false, 8).error == HX_EPROTO);
 }
 
+static char *many_headers(int lines) {
+    static char response[1 << 20];
+    size_t n = (size_t)snprintf(response, sizeof(response), "HTTP/1.1 200 OK\r\n");
+    for (int i = 0; i < lines; i++) {
+        n += (size_t)snprintf(response + n, sizeof(response) - n, "X-A: %01000d\r\n", 0);
+    }
+    snprintf(response + n, sizeof(response) - n, "Content-Length: 2\r\n\r\nok");
+    return response;
+}
+
+static void test_a_head_of_200_kib_is_accepted(void) { CHECK(parse(many_headers(200), 16384, false, 8).done == 2); }
+
+static void test_a_head_of_400_kib_is_an_error(void) {
+    CHECK(parse(many_headers(400), 16384, false, 8).error == HX_EPROTO);
+}
+
 static void test_garbage_is_an_error(void) { CHECK(parse("NOT HTTP\r\n\r\n", 1000, false, 8).error == HX_EPROTO); }
 
 static void test_a_response_cut_short_is_an_error(void) {
@@ -259,6 +275,8 @@ int main(void) {
     test_a_fold_in_the_second_response_is_unfolded();
     test_whitespace_after_the_status_line_is_an_error();
     test_garbage_is_an_error();
+    test_a_head_of_200_kib_is_accepted();
+    test_a_head_of_400_kib_is_an_error();
     test_a_response_cut_short_is_an_error();
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

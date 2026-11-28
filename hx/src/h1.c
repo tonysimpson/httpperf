@@ -63,7 +63,9 @@ static int push(hx_h1 *h, hx_h1_event_type type, const char *data, size_t len) {
     return h->count == h->max ? HPE_PAUSED : 0;
 }
 
-static int append(hx_h1 *h, const char *data, size_t len) { return hx_buf_append(&h->head, data, len) ? 0 : -1; }
+static int append(hx_h1 *h, const char *data, size_t len) {
+    return h->head.len + len <= HX_MAX_HEAD && hx_buf_append(&h->head, data, len) ? 0 : -1;
+}
 
 static int start_line(hx_h1 *h) {
     if (h->line_started) {
