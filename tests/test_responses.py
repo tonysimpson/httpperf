@@ -143,6 +143,18 @@ async def test_a_cut_off_gzip_body_is_a_request_error(wire, s):
         await s.get(wire.url)
 
 
+@pytest.mark.xfail(
+    httpperf._httpperf.__name__ == "httpperf._httpperf", reason="curl sets no limit on expansion", strict=True
+)
+async def test_stacked_gzip_that_expands_too_far_is_a_request_error(wire, s):
+    body = bytes(16 << 20)
+    for _ in range(3):
+        body = gzip.compress(body)
+    reply(wire, b"HTTP/1.1 200 OK\nContent-Encoding: gzip, gzip, gzip\nContent-Length: %d\n" % len(body), body)
+    with pytest.raises(httpperf.RequestError, match="unencoding"):
+        await s.get(wire.url)
+
+
 async def test_deflate_and_gzip_are_accepted(wire, s):
     reply(wire, b"HTTP/1.1 200 OK\nContent-Length: 0\n")
     await s.get(wire.url)

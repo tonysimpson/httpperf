@@ -2,6 +2,9 @@
 
 #include <strings.h>
 
+#define MAX_RATIO 1032
+#define RATIO_SLACK 65536
+
 static bool is_space(char c) { return c == ' ' || c == '\t' || c == ','; }
 
 int hx_decoder_start(hx_decoder *d, const char *value, size_t len) {
@@ -47,7 +50,7 @@ static int begin(hx_decoder *d, int i, bool raw) {
     return 0;
 }
 
-static int inflate_into(hx_decoder *d, int i, const unsigned char *in, size_t len, hx_buf *out) {
+static int inflate_into(hx_decoder *d, int i, const unsigned char *in, size_t len, hx_buf *out, size_t max) {
     if (d->ended[i] || len == 0) {
         return 0;
     }
@@ -64,7 +67,7 @@ static int inflate_into(hx_decoder *d, int i, const unsigned char *in, size_t le
         if (begin(d, i, !d->gzip[i] && !zlib_header) == -1) {
             return -1;
         }
-        if (d->have_first[i] && inflate_into(d, i, &d->first[i], 1, out) == -1) {
+        if (d->have_first[i] && inflate_into(d, i, &d->first[i], 1, out, max) == -1) {
             return -1;
         }
     }
@@ -79,6 +82,9 @@ static int inflate_into(hx_decoder *d, int i, const unsigned char *in, size_t le
         z->avail_out = (uInt)(out->cap - out->len);
         int rc = inflate(z, Z_NO_FLUSH);
         out->len = out->cap - z->avail_out;
+        if (out->len > max) {
+            return -1;
+        }
         if (rc == Z_STREAM_END && !d->gzip[i]) {
             d->ended[i] = true;
             d->partway[i] = false;
@@ -108,12 +114,13 @@ static int inflate_into(hx_decoder *d, int i, const unsigned char *in, size_t le
 
 int hx_decoder_feed(hx_decoder *d, const char *in, size_t len, hx_buf *out) {
     const unsigned char *data = (const unsigned char *)in;
+    size_t grow = len * MAX_RATIO + RATIO_SLACK;
     for (int i = 0; i < d->count; i++) {
         hx_buf *to = i == d->count - 1 ? out : &d->tmp[i % 2];
         if (to != out) {
             to->len = 0;
         }
-        if (inflate_into(d, i, data, len, to) == -1) {
+        if (inflate_into(d, i, data, len, to, to->len + grow) == -1) {
             return -1;
         }
         data = (const unsigned char *)to->data;

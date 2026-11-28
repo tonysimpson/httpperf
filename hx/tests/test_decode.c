@@ -165,6 +165,44 @@ static void test_a_cut_off_deflate_body_is_not_complete(void) {
 
 static void test_an_empty_body_is_complete(void) { CHECK(complete_after("gzip", "", 0)); }
 
+static void test_five_codings_are_refused(void) {
+    hx_decoder d = {0};
+    const char *coding = "gzip, gzip, gzip, gzip, gzip";
+    CHECK(hx_decoder_start(&d, coding, strlen(coding)) == -1);
+    hx_decoder_free(&d);
+}
+
+static char zeros[16 << 20];
+
+static void test_gzip_of_many_zeros_decodes(void) {
+    static char z[1 << 20];
+    size_t n = gzip(zeros, sizeof(zeros), z, sizeof(z));
+    int rc;
+    hx_buf out = decode("gzip", z, n, 1, &rc);
+    CHECK(rc == 1 && out.len == sizeof(zeros));
+    hx_buf_free(&out);
+}
+
+static void test_gzip_of_many_zeros_decodes_in_one_feed(void) {
+    static char z[1 << 20];
+    size_t n = gzip(zeros, sizeof(zeros), z, sizeof(z));
+    int rc;
+    hx_buf out = decode("gzip", z, n, n, &rc);
+    CHECK(rc == 1 && out.len == sizeof(zeros));
+    hx_buf_free(&out);
+}
+
+static void test_stacked_gzip_that_expands_too_far_is_an_error(void) {
+    static char once[1 << 20], twice[1 << 20], thrice[1 << 20];
+    size_t n = gzip(zeros, sizeof(zeros), once, sizeof(once));
+    n = gzip(once, n, twice, sizeof(twice));
+    n = gzip(twice, n, thrice, sizeof(thrice));
+    int rc;
+    hx_buf out = decode("gzip, gzip, gzip", thrice, n, n, &rc);
+    CHECK(rc == -1);
+    hx_buf_free(&out);
+}
+
 static void test_corrupt_gzip_is_an_error(void) {
     int rc;
     hx_buf out = decode("gzip", "not gzip at all", 15, 15, &rc);
@@ -183,6 +221,10 @@ int main(void) {
     test_identity_alone_needs_no_decoding();
     test_an_unknown_coding_is_refused();
     test_corrupt_gzip_is_an_error();
+    test_five_codings_are_refused();
+    test_gzip_of_many_zeros_decodes();
+    test_gzip_of_many_zeros_decodes_in_one_feed();
+    test_stacked_gzip_that_expands_too_far_is_an_error();
     test_a_whole_gzip_body_is_complete();
     test_a_cut_off_gzip_body_is_not_complete();
     test_a_cut_off_deflate_body_is_not_complete();
