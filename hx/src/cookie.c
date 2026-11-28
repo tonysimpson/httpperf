@@ -250,11 +250,12 @@ bool hx_jar_set_cookie(hx_jar *j, const char *value, size_t len, const char *hos
     }
     lower(c.domain);
     if (have_domain) {
-        if (is_ip(host) ? strcasecmp(host, c.domain) != 0 : !domain_match(host, c.domain, true)) {
+        bool dotless = strchr(c.domain, '.') == NULL;
+        if (is_ip(host) || dotless ? strcasecmp(host, c.domain) != 0 : !domain_match(host, c.domain, true)) {
             cookie_free(&c);
             return false;
         }
-        c.tailmatch = !is_ip(host);
+        c.tailmatch = !is_ip(host) && !dotless;
     }
     return store(j, &c, now);
 }

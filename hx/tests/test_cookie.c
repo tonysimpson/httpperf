@@ -65,6 +65,27 @@ static void test_a_domain_the_host_is_not_in_is_refused(void) {
     hx_jar_free(j);
 }
 
+static void test_a_domain_without_a_dot_is_refused(void) {
+    hx_jar *j = hx_jar_new();
+    set(j, "a=1; Domain=com", "example.com", "/");
+    CHECK(hx_jar_count(j) == 0);
+    hx_jar_free(j);
+}
+
+static void test_a_domain_without_a_dot_that_is_the_host_is_kept(void) {
+    hx_jar *j = hx_jar_new();
+    set(j, "a=1; Domain=localhost", "localhost", "/");
+    CHECK(strcmp(header(j, "localhost", "/"), "a=1") == 0);
+    hx_jar_free(j);
+}
+
+static void test_a_domain_without_a_dot_that_is_the_host_is_host_only(void) {
+    hx_jar *j = hx_jar_new();
+    set(j, "a=1; Domain=localhost", "localhost", "/");
+    CHECK(strcmp(header(j, "www.localhost", "/"), "") == 0);
+    hx_jar_free(j);
+}
+
 static void test_the_default_path_is_the_request_directory(void) {
     hx_jar *j = hx_jar_new();
     set(j, "a=1", "example.com", "/docs/page?x=1");
@@ -180,6 +201,9 @@ int main(void) {
     test_a_host_only_cookie_is_not_sent_to_a_subdomain();
     test_a_domain_cookie_is_sent_to_a_subdomain();
     test_a_domain_the_host_is_not_in_is_refused();
+    test_a_domain_without_a_dot_is_refused();
+    test_a_domain_without_a_dot_that_is_the_host_is_kept();
+    test_a_domain_without_a_dot_that_is_the_host_is_host_only();
     test_the_default_path_is_the_request_directory();
     test_a_path_matches_only_whole_segments();
     test_the_same_name_domain_and_path_replaces();
