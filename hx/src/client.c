@@ -1479,7 +1479,7 @@ static int head_complete(const char *buf, size_t len) {
             return -1;
         }
         if (i >= 3 && buf[i] == '\n' && buf[i - 1] == '\r' && buf[i - 2] == '\n' && buf[i - 3] == '\r') {
-            return 1;
+            return (int)(i + 1);
         }
     }
     return 0;
@@ -1519,23 +1519,28 @@ static void tunnel(conn *k) {
             return;
         }
         k->tunnel_len += (size_t)n;
-        int complete = head_complete(k->rbuf, k->tunnel_len);
-        if (complete < 0) {
+        int head;
+        while ((head = head_complete(k->rbuf, k->tunnel_len)) > 0) {
+            int status = head > 12 && memcmp(k->rbuf, "HTTP/1.", 7) == 0 ? atoi(k->rbuf + 9) : 0;
+            size_t rest = k->tunnel_len - (size_t)head;
+            if (status >= 100 && status <= 199) {
+                memmove(k->rbuf, k->rbuf + head, rest);
+                k->tunnel_len = rest;
+                continue;
+            }
+            k->out.len = k->out_sent = 0;
+            k->tunnel_len = 0;
+            if (status < 200 || status > 299 || rest > 0) {
+                fail(k, HX_ERR_TUNNEL, rest > 0 ? 0 : status);
+                return;
+            }
+            start_tls(k);
+            return;
+        }
+        if (head < 0) {
             fail(k, HX_ERR_TUNNEL, 0);
             return;
         }
-        if (complete == 0) {
-            continue;
-        }
-        int status = k->tunnel_len > 12 && memcmp(k->rbuf, "HTTP/1.", 7) == 0 ? atoi(k->rbuf + 9) : 0;
-        k->out.len = k->out_sent = 0;
-        k->tunnel_len = 0;
-        if (status < 200 || status > 299) {
-            fail(k, HX_ERR_TUNNEL, status);
-            return;
-        }
-        start_tls(k);
-        return;
     }
 }
 

@@ -117,6 +117,7 @@ static void start_server(void) {
 
 static int proxy_port;
 static bool proxy_refuses;
+static const char *proxy_reply = "HTTP/1.1 200 Connection established\r\n\r\n";
 static char proxy_saw[1024];
 
 static int listen_any(int *port) {
@@ -173,8 +174,7 @@ static void *proxy_one(void *arg) {
         struct sockaddr_in addr = {
             .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK), .sin_port = htons((uint16_t)server_port)};
         if (connect(up, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
-            const char *r = "HTTP/1.1 200 Connection established\r\n\r\n";
-            send(fd, r, strlen(r), MSG_NOSIGNAL);
+            send(fd, proxy_reply, strlen(proxy_reply), MSG_NOSIGNAL);
             relay(fd, up);
         }
         close(up);
@@ -505,6 +505,26 @@ static void test_a_refused_tunnel_is_a_tunnel_error(void) {
     finish_client(c);
 }
 
+static void test_a_tunnel_after_a_100_continue_is_used(void) {
+    proxy_refuses = false;
+    proxy_reply = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 Connection established\r\n\r\n";
+    hx_client *c = client(0);
+    outcome o = fetch(c, proxied());
+    proxy_reply = "HTTP/1.1 200 Connection established\r\n\r\n";
+    CHECK(o.last.error == HX_OK && o.status == 200);
+    finish_client(c);
+}
+
+static void test_bytes_after_the_proxys_reply_are_a_tunnel_error(void) {
+    proxy_refuses = false;
+    proxy_reply = "HTTP/1.1 200 Connection established\r\n\r\nstray";
+    hx_client *c = client(0);
+    outcome o = fetch(c, proxied());
+    proxy_reply = "HTTP/1.1 200 Connection established\r\n\r\n";
+    CHECK(o.last.error == HX_ERR_TUNNEL);
+    finish_client(c);
+}
+
 static void test_proxy_credentials_go_with_the_connect(void) {
     proxy_refuses = true;
     hx_client *c = client(0);
@@ -546,6 +566,8 @@ int main(void) {
     test_a_request_tunnels_through_a_proxy();
     test_a_refused_tunnel_is_a_tunnel_error();
     test_proxy_credentials_go_with_the_connect();
+    test_a_tunnel_after_a_100_continue_is_used();
+    test_bytes_after_the_proxys_reply_are_a_tunnel_error();
     test_plain_http_to_a_tls_server_does_not_succeed();
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;
