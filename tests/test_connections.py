@@ -385,6 +385,18 @@ async def test_proxy_credentials_come_from_the_proxy_url(wire, proxy_environment
     assert "\r\nProxy-Authorization: Basic dXNlcjpwdw==" in wire.head()
 
 
+@pytest.mark.xfail(
+    httpperf._httpperf.__name__ == "httpperf._httpperf", reason="curl waits for a CRLF blank line", strict=True
+)
+async def test_a_proxy_reply_with_bare_lf_line_endings_fails_without_waiting(wire, proxy_environment):
+    proxy_environment.setenv("https_proxy", wire.url)
+    wire.reply = b"HTTP/1.1 200 OK\n\n"
+    async with httpperf.Session() as s:
+        with pytest.raises(httpperf.RequestError) as caught:
+            await s.get("https://example.invalid/", timeout=3)
+    assert not isinstance(caught.value, httpperf.Timeout)
+
+
 async def test_an_https_request_tunnels_through_the_proxy(wire, proxy_environment):
     proxy_environment.setenv("https_proxy", wire.url)
     wire.reply = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"

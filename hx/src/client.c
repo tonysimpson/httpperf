@@ -1387,13 +1387,16 @@ static void start_tls(conn *k) {
     handshake(k);
 }
 
-static bool head_complete(const char *buf, size_t len) {
-    for (size_t i = 3; i < len; i++) {
-        if (buf[i] == '\n' && buf[i - 1] == '\r' && buf[i - 2] == '\n' && buf[i - 3] == '\r') {
-            return true;
+static int head_complete(const char *buf, size_t len) {
+    for (size_t i = 1; i < len; i++) {
+        if (buf[i] == '\n' && buf[i - 1] == '\n') {
+            return -1;
+        }
+        if (i >= 3 && buf[i] == '\n' && buf[i - 1] == '\r' && buf[i - 2] == '\n' && buf[i - 3] == '\r') {
+            return 1;
         }
     }
-    return false;
+    return 0;
 }
 
 static void tunnel(conn *k) {
@@ -1430,7 +1433,12 @@ static void tunnel(conn *k) {
             return;
         }
         k->tunnel_len += (size_t)n;
-        if (!head_complete(k->rbuf, k->tunnel_len)) {
+        int complete = head_complete(k->rbuf, k->tunnel_len);
+        if (complete < 0) {
+            fail(k, HX_ERR_TUNNEL, 0);
+            return;
+        }
+        if (complete == 0) {
             continue;
         }
         int status = k->tunnel_len > 12 && memcmp(k->rbuf, "HTTP/1.", 7) == 0 ? atoi(k->rbuf + 9) : 0;
