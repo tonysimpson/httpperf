@@ -61,6 +61,7 @@ typedef struct conn {
     const char *tls_detail;
     size_t tunnel_len;
     bool may_h2;
+    bool h1_required;
     bool raw;
     hx_http http;
     hx_h3 *quic;
@@ -134,6 +135,7 @@ struct hx_req {
     int64_t connect_timeout;
     bool upgrade;
     bool h2_offer;
+    bool h1_required;
     bool h3_offer;
     int64_t stream_id;
     bool stream_closed;
@@ -810,7 +812,7 @@ static conn *conn_open(hx_client *c, struct hx_req *q, const struct addrinfo *ai
     k->rcap = c->cfg.read_size;
     memcpy(k->key, q->key, sizeof(k->key));
     k->tls = q->tls;
-    k->may_h2 = q->h2_offer;
+    k->may_h2 = q->h2_offer && !q->h1_required;
     k->http = q->h3_offer ? HX_HTTP3 : HX_HTTP1;
     if (q->tls != NULL) {
         snprintf(k->session_key, sizeof(k->session_key), "%llu/%s:%u/%llu%s", (unsigned long long)q->tls_cache, q->host,
@@ -1145,7 +1147,7 @@ static void start(hx_client *c, const hx_request *r, struct hx_req *q) {
 }
 
 static void place(hx_client *c, struct hx_req *q, const conn *avoid) {
-    if ((q->h2_offer || q->h3_offer) && !q->fresh) {
+    if ((q->h2_offer || q->h3_offer) && !q->fresh && !q->h1_required) {
         bool pending = false;
         conn *h = find_h2(c, q->key, avoid, &pending);
         if (h != NULL && pending) {
@@ -1427,7 +1429,8 @@ static void handshake(conn *k) {
 
 static void start_tls(conn *k) {
     k->ssl = hx_tls_new(&k->client->tls, k->tls, k->req->host, k->session_key, k);
-    if (k->ssl == NULL || SSL_set_fd(k->ssl, k->fd) != 1) {
+    if (k->ssl == NULL || SSL_set_fd(k->ssl, k->fd) != 1 ||
+        (k->req->h1_required && SSL_set_alpn_protos(k->ssl, (const uint8_t *)"\x08http/1.1", 9) != 0)) {
         fail(k, HX_ERR_NOMEM, 0);
         return;
     }
@@ -1762,6 +1765,7 @@ static int h2_on_frame(nghttp2_session *ng, const nghttp2_frame *frame, void *us
         nghttp2_session_consume(ng, frame->hd.stream_id, frame->data.padlen);
     } else if (frame->hd.type == NGHTTP2_GOAWAY) {
         k->closing = true;
+        k->h1_required = frame->goaway.error_code == NGHTTP2_HTTP_1_1_REQUIRED;
     }
     return 0;
 }
@@ -1863,7 +1867,11 @@ static int h2_on_close(nghttp2_session *ng, int32_t id, uint32_t code, void *use
         return 0;
     }
     nghttp2_session_set_stream_user_data(ng, id, NULL);
-    stream_closed(user, q, code == NGHTTP2_NO_ERROR && q->ended, code == NGHTTP2_REFUSED_STREAM);
+    conn *k = user;
+    if (code == NGHTTP2_HTTP_1_1_REQUIRED || (code == NGHTTP2_REFUSED_STREAM && k->h1_required)) {
+        q->h1_required = true;
+    }
+    stream_closed(k, q, code == NGHTTP2_NO_ERROR && q->ended, code == NGHTTP2_REFUSED_STREAM || q->h1_required);
     return 0;
 }
 

@@ -36,6 +36,7 @@ static SSL_CTX *server_ctx;
 static int server_connections;
 static int serving;
 static __thread int32_t hang_up;
+static __thread bool drain;
 static int refuse_next_connection;
 static int die_next;
 static __thread bool refusing;
@@ -87,6 +88,15 @@ static int on_frame(nghttp2_session *ng, const nghttp2_frame *frame, void *user)
     if (s != NULL && frame->hd.type == NGHTTP2_HEADERS && strcmp(s->path, "/die") == 0 &&
         __atomic_exchange_n(&die_next, 0, __ATOMIC_SEQ_CST)) {
         hang_up = frame->hd.stream_id;
+        return 0;
+    }
+    if (s != NULL && frame->hd.type == NGHTTP2_HEADERS && strcmp(s->path, "/h1-only") == 0) {
+        nghttp2_submit_rst_stream(ng, NGHTTP2_FLAG_NONE, frame->hd.stream_id, NGHTTP2_HTTP_1_1_REQUIRED);
+        return 0;
+    }
+    if (s != NULL && frame->hd.type == NGHTTP2_HEADERS && strcmp(s->path, "/h1-goaway") == 0) {
+        nghttp2_submit_goaway(ng, NGHTTP2_FLAG_NONE, 0, NGHTTP2_HTTP_1_1_REQUIRED, NULL, 0);
+        drain = true;
         return 0;
     }
     if (s != NULL && frame->hd.type == NGHTTP2_HEADERS && strcmp(s->path, "/hang-up") == 0) {
@@ -202,7 +212,29 @@ static void *serve_one(void *arg) {
     nghttp2_session_callbacks_del(cb);
     nghttp2_submit_settings(ng, NGHTTP2_FLAG_NONE, NULL, 0);
     refusing = false;
+    const unsigned char *alpn = NULL;
+    unsigned int alpn_len = 0;
     if (SSL_accept(ssl) == 1) {
+        SSL_get0_alpn_selected(ssl, &alpn, &alpn_len);
+    }
+    if (alpn != NULL && alpn_len == 0) {
+        alpn = NULL;
+    }
+    if (alpn == NULL && SSL_is_init_finished(ssl)) {
+        __atomic_add_fetch(&server_connections, 1, __ATOMIC_SEQ_CST);
+        char buf[16384];
+        size_t got = 0;
+        int n;
+        while (got < sizeof(buf) - 1 && (n = SSL_read(ssl, buf + got, (int)(sizeof(buf) - 1 - got))) > 0) {
+            got += (size_t)n;
+            buf[got] = '\0';
+            if (strstr(buf, "\r\n\r\n") != NULL) {
+                const char *reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nh1";
+                SSL_write(ssl, reply, (int)strlen(reply));
+                break;
+            }
+        }
+    } else if (alpn != NULL) {
         __atomic_add_fetch(&server_connections, 1, __ATOMIC_SEQ_CST);
         for (;;) {
             const uint8_t *data;
@@ -224,6 +256,14 @@ static void *serve_one(void *arg) {
             if (got <= 0 || nghttp2_session_mem_recv2(ng, (const uint8_t *)buf, (size_t)got) < 0) {
                 break;
             }
+        }
+    }
+    if (drain) {
+        drain = false;
+        SSL_shutdown(ssl);
+        shutdown(fd, SHUT_WR);
+        char rest[4096];
+        while (read(fd, rest, sizeof(rest)) > 0) {
         }
     }
     nghttp2_session_del(ng);
@@ -569,6 +609,20 @@ static void test_a_request_on_a_reused_connection_that_dies_is_retried(void) {
     finish_client(c);
 }
 
+static void test_a_stream_reset_asking_for_http_1_1_is_sent_again_over_it(void) {
+    hx_client *c = client(0);
+    outcome o = fetch(c, get("/h1-only"));
+    CHECK(o.done == 1 && o.last.error == HX_OK && o.last.version == 11 && memcmp(o.body, "h1", 2) == 0);
+    finish_client(c);
+}
+
+static void test_a_goaway_asking_for_http_1_1_sends_the_request_again_over_it(void) {
+    hx_client *c = client(0);
+    outcome o = fetch(c, get("/h1-goaway"));
+    CHECK(o.done == 1 && o.last.error == HX_OK && o.last.version == 11 && memcmp(o.body, "h1", 2) == 0);
+    finish_client(c);
+}
+
 static void test_a_head_over_the_limit_is_an_error(void) {
     hx_client *c = client(0);
     outcome o = fetch(c, get("/many-headers"));
@@ -621,6 +675,8 @@ int main(void) {
     test_a_reply_before_the_upload_ends_is_delivered();
     test_the_connection_is_used_again_after_an_early_reply();
     test_a_head_over_the_limit_is_an_error();
+    test_a_stream_reset_asking_for_http_1_1_is_sent_again_over_it();
+    test_a_goaway_asking_for_http_1_1_sends_the_request_again_over_it();
     test_a_request_on_a_reused_connection_that_dies_is_retried();
     test_cancelled_paused_streams_give_back_the_connection_window();
     test_a_reset_with_no_error_before_the_end_is_an_error();
