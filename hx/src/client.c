@@ -175,8 +175,10 @@ struct hx_client {
     struct hx_req *reqs;
     queued *queue;
     size_t queue_len, queue_cap, queue_pos;
+    size_t live;
     conn **released;
     size_t released_len, released_cap;
+    size_t conn_count;
     struct hx_req *retired;
     int64_t timer;
     hx_dns *dns;
@@ -296,15 +298,28 @@ static void schedule(hx_client *c, int64_t deadline) {
     }
 }
 
+static bool queue_room(hx_client *c, size_t want) {
+    if (c->queue_cap - c->queue_len >= want) {
+        return true;
+    }
+    size_t cap = c->queue_cap ? c->queue_cap * 2 : 64;
+    while (cap - c->queue_len < want) {
+        cap *= 2;
+    }
+    queued *grown = realloc(c->queue, cap * sizeof(queued));
+    if (grown == NULL) {
+        return false;
+    }
+    c->queue = grown;
+    c->queue_cap = cap;
+    return true;
+}
+
 static queued *enqueue(hx_client *c, struct hx_req *q, hx_event_type type) {
-    if (c->queue_len == c->queue_cap) {
-        size_t cap = c->queue_cap ? c->queue_cap * 2 : 64;
-        queued *grown = realloc(c->queue, cap * sizeof(queued));
-        if (grown == NULL) {
-            return NULL;
-        }
-        c->queue = grown;
-        c->queue_cap = cap;
+    if (type == HX_EV_DONE) {
+        c->live--;
+    } else if (!queue_room(c, c->live + 1)) {
+        return NULL;
     }
     queued *e = &c->queue[c->queue_len++];
     *e = (queued){0};
@@ -325,6 +340,7 @@ static void conn_free(conn *k) {
     hx_h1_free(&k->h1);
     hx_buf_free(&k->out);
     free(k->rbuf);
+    k->client->conn_count--;
     free(k);
 }
 
@@ -442,23 +458,21 @@ static void finish(struct hx_req *q, hx_error error, int sys_errno, bool closed)
         closed = false;
     }
     queued *e = enqueue(c, q, HX_EV_DONE);
-    if (e != NULL) {
-        e->ev.error = error;
-        e->ev.sys_errno = sys_errno;
-        e->ev.detail = error != HX_OK ? q->detail : NULL;
-        e->ev.status = k == NULL ? 0 : on_h2 ? q->h2_status : k->h1.status;
-        e->ev.version = k == NULL ? 0 : on_h2 ? version_of(k) : k->h1.version;
-        e->ev.reused = q->reused;
-        e->ev.connection_closed = closed;
-        e->ev.connection_id = k != NULL ? k->id : 0;
-        memcpy(e->ev.times, q->times, sizeof(q->times));
-        e->ev.bytes_sent = q->sent;
-        e->ev.bytes_received = q->received;
-        if (k != NULL) {
-            memcpy(e->ev.primary_ip, k->ip, sizeof(k->ip));
-        }
-        e->done = q;
+    e->ev.error = error;
+    e->ev.sys_errno = sys_errno;
+    e->ev.detail = error != HX_OK ? q->detail : NULL;
+    e->ev.status = k == NULL ? 0 : on_h2 ? q->h2_status : k->h1.status;
+    e->ev.version = k == NULL ? 0 : on_h2 ? version_of(k) : k->h1.version;
+    e->ev.reused = q->reused;
+    e->ev.connection_closed = closed;
+    e->ev.connection_id = k != NULL ? k->id : 0;
+    memcpy(e->ev.times, q->times, sizeof(q->times));
+    e->ev.bytes_sent = q->sent;
+    e->ev.bytes_received = q->received;
+    if (k != NULL) {
+        memcpy(e->ev.primary_ip, k->ip, sizeof(k->ip));
     }
+    e->done = q;
     UNLINK(c->reqs, q);
     if (on_h2) {
         h2_detach(k, q);
@@ -482,9 +496,6 @@ static void finish(struct hx_req *q, hx_error error, int sys_errno, bool closed)
             schedule(c, k->idle_timeout > 0 ? k->idle_since + k->idle_timeout : 0);
             watch(k, HX_READ);
         }
-    }
-    if (e == NULL) {
-        req_free(q);
     }
 }
 
@@ -735,15 +746,33 @@ static int connect_next(conn *k) {
     return -1;
 }
 
+static bool released_room(hx_client *c, size_t want) {
+    if (c->released_cap >= want) {
+        return true;
+    }
+    size_t cap = c->released_cap ? c->released_cap * 2 : 16;
+    while (cap < want) {
+        cap *= 2;
+    }
+    conn **grown = realloc(c->released, cap * sizeof(conn *));
+    if (grown == NULL) {
+        return false;
+    }
+    c->released = grown;
+    c->released_cap = cap;
+    return true;
+}
+
 static conn *conn_open(hx_client *c, struct hx_req *q, const struct addrinfo *ai, hx_error *error, int *sys_errno) {
     conn *k = calloc(1, sizeof(conn));
     char *rbuf = malloc(c->cfg.read_size);
-    if (k == NULL || rbuf == NULL) {
+    if (k == NULL || rbuf == NULL || !released_room(c, c->conn_count + 1)) {
         *error = HX_ERR_NOMEM;
         free(k);
         free(rbuf);
         return NULL;
     }
+    c->conn_count++;
     for (; ai != NULL && k->addr_count < MAX_ADDRS; ai = ai->ai_next) {
         if (ai->ai_addrlen <= sizeof(struct sockaddr_storage)) {
             memcpy(&k->addrs[k->addr_count], ai->ai_addr, ai->ai_addrlen);
@@ -965,6 +994,11 @@ hx_req *hx_request_start(hx_client *c, const hx_request *r, void *user) {
     if (q == NULL) {
         return NULL;
     }
+    if (!queue_room(c, c->live + 1)) {
+        free(q);
+        return NULL;
+    }
+    c->live++;
     q->client = c;
     q->user = user;
     start(c, r, q);
@@ -2480,19 +2514,7 @@ void hx_client_on_timer(hx_client *c) {
     process_dirty(c);
 }
 
-static bool release_later(hx_client *c, conn *k) {
-    if (c->released_len == c->released_cap) {
-        size_t cap = c->released_cap ? c->released_cap * 2 : 16;
-        conn **grown = realloc(c->released, cap * sizeof(conn *));
-        if (grown == NULL) {
-            return false;
-        }
-        c->released = grown;
-        c->released_cap = cap;
-    }
-    c->released[c->released_len++] = k;
-    return true;
-}
+static void release_later(hx_client *c, conn *k) { c->released[c->released_len++] = k; }
 
 static void free_retired(hx_client *c) {
     while (c->retired != NULL) {

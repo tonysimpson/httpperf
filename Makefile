@@ -58,6 +58,7 @@ hx-test: $(DEPS_BUILT)
 	$(CC) $(HX_TEST_CFLAGS) hx/tests/test_ws.c $(HX_CORE) $(HX_LIBS) -o build/hx/test_ws
 	$(CC) $(HX_TEST_CFLAGS) hx/tests/test_h2.c $(HX_CORE) $(HX_LIBS) -o build/hx/test_h2
 	$(CC) $(HX_TEST_CFLAGS) hx/tests/test_buf.c -o build/hx/test_buf
+	$(CC) $(HX_TEST_CFLAGS) -include hx/tests/torture.h hx/tests/test_torture.c $(HX_CORE) $(HX_LIBS) -o build/hx/test_torture
 	$(if $(HX_H3_LIBS),$(CC) $(HX_TEST_CFLAGS) hx/tests/test_h3.c hx/tests/h3_server.c $(HX_CORE) $(HX_LIBS) -o build/hx/test_h3)
 	for name in tls tls-other; do openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
 		-subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
@@ -70,6 +71,7 @@ hx-test: $(DEPS_BUILT)
 	build/hx/test_h2
 	build/hx/test_ws
 	build/hx/test_buf
+	build/hx/test_torture
 	$(if $(HX_H3_LIBS),build/hx/test_h3)
 
 test: $(INSTALLED)
