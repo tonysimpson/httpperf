@@ -98,6 +98,16 @@ async def test_a_102_before_the_response(wire, s):
     assert (r.status_code, r.body) == (200, b"ok")
 
 
+@pytest.mark.xfail(
+    httpperf._httpperf.__name__ == "httpperf._httpperf", reason="curl waits for the switched protocol", strict=True
+)
+async def test_a_101_to_a_request_that_did_not_upgrade_leaves_no_broken_connection(wire, s):
+    reply(wire, b"HTTP/1.1 101 Switching Protocols\nUpgrade: h2c\nConnection: Upgrade\n")
+    await s.get(wire.url, headers={"Upgrade": "h2c", "Connection": "Upgrade"}, timeout=1)
+    reply(wire, b"HTTP/1.1 200 OK\nContent-Length: 2\n", b"ok")
+    assert (await s.get(wire.url, timeout=1)).body == b"ok"
+
+
 async def test_a_204_with_a_content_length(wire, s):
     reply(wire, b"HTTP/1.1 204 No Content\nContent-Length: 5\n", b"stray")
     assert (await s.get(wire.url)).body == b""

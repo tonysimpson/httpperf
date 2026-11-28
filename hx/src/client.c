@@ -2406,7 +2406,7 @@ static void receive(conn *k) {
                     }
                     end_decoding(k);
                 }
-                bool reuse = k->h1.keep_alive && !q->close_after && at == (size_t)n;
+                bool reuse = k->h1.keep_alive && k->h1.status != 101 && !q->close_after && at == (size_t)n;
                 finish(q, HX_OK, 0, !reuse);
                 break;
             }
