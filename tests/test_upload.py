@@ -162,6 +162,19 @@ async def test_an_upload_on_a_closed_reused_connection_is_an_error(s, big_file):
         await s.post(server.url, data=big_file)
 
 
+async def test_an_in_memory_upload_on_a_closed_reused_connection_is_sent_again_whole(s):
+    server = DroppingServer()
+    await s.get(server.url)
+    assert (await s.post(server.url, data=BIG)).body == b"ok"
+
+
+async def test_an_iterable_upload_on_a_closed_reused_connection_is_an_error(s):
+    server = DroppingServer()
+    await s.get(server.url)
+    with pytest.raises(httpperf.RequestError):
+        await s.post(server.url, data=pieces())
+
+
 async def test_an_upload_can_be_retried_after_a_closed_connection(s, big_file):
     server = DroppingServer()
     await s.get(server.url)
