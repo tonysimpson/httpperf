@@ -107,6 +107,7 @@ class Wire:
         self.requests = []
         self.reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
         self.close_after_reply = False
+        self.connections = 0
         self.sock = socket.create_server(("127.0.0.1", 0))
         self.url = "http://127.0.0.1:%d" % self.sock.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
@@ -117,6 +118,7 @@ class Wire:
                 conn, _ = self.sock.accept()
             except OSError:
                 return
+            self.connections += 1
             threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
 
     def handle(self, conn):

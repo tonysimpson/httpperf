@@ -115,6 +115,7 @@ struct hx_req {
     uint64_t tls_cache;
     const char *detail;
     bool close_after;
+    bool says_close;
     int64_t idle_timeout;
     bool done;
     bool reused;
@@ -997,6 +998,37 @@ static conn *find_h2(hx_client *c, const char *key, const conn *avoid, bool *pen
 static void start(hx_client *c, const hx_request *r, struct hx_req *q);
 static void place(hx_client *c, struct hx_req *q, const conn *avoid);
 
+static bool list_space(char c) { return c == ' ' || c == '\t' || c == ','; }
+
+static size_t next_token(const char *value, size_t len, size_t *i, const char **token) {
+    while (*i < len && list_space(value[*i])) {
+        (*i)++;
+    }
+    *token = value + *i;
+    size_t start = *i;
+    while (*i < len && !list_space(value[*i])) {
+        (*i)++;
+    }
+    return *i - start;
+}
+
+static bool says_close(const hx_request *r) {
+    for (size_t h = 0; h < r->header_count; h++) {
+        const char *line = r->headers[h];
+        if (strncasecmp(line, "connection:", 11) != 0) {
+            continue;
+        }
+        const char *value = line + 11, *token;
+        size_t len = strlen(value), i = 0, n;
+        while ((n = next_token(value, len, &i, &token)) > 0) {
+            if (n == 5 && strncasecmp(token, "close", 5) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 hx_req *hx_request_start(hx_client *c, const hx_request *r, void *user) {
     struct hx_req *q = calloc(1, sizeof(struct hx_req));
     if (q == NULL) {
@@ -1034,6 +1066,7 @@ static void start(hx_client *c, const hx_request *r, struct hx_req *q) {
     q->upload_left = r->upload && !r->upgrade && r->upload_size >= 0 ? r->upload_size : -1;
     q->fresh = r->fresh_connection;
     q->close_after = r->close_after;
+    q->says_close = says_close(r);
     q->port = r->port;
     q->times[HX_T_START] = now(c);
     q->deadline = r->timeout_ns > 0 ? q->times[HX_T_START] + r->timeout_ns : 0;
@@ -1553,16 +1586,10 @@ static bool unsolicited_coding(const char *block, size_t len) {
     const char *value;
     size_t value_len;
     while ((value = find_header(block, (size_t)(end - block), "transfer-encoding", &value_len)) != NULL) {
-        size_t i = 0;
-        while (i < value_len) {
-            while (i < value_len && (value[i] == ' ' || value[i] == '\t' || value[i] == ',')) {
-                i++;
-            }
-            size_t start = i;
-            while (i < value_len && value[i] != ' ' && value[i] != '\t' && value[i] != ',') {
-                i++;
-            }
-            if (i > start && !(i - start == 7 && strncasecmp(value + start, "chunked", 7) == 0)) {
+        const char *token;
+        size_t i = 0, n;
+        while ((n = next_token(value, value_len, &i, &token)) > 0) {
+            if (!(n == 7 && strncasecmp(token, "chunked", 7) == 0)) {
                 return true;
             }
         }
@@ -2458,7 +2485,8 @@ static void receive(conn *k) {
                     }
                     end_decoding(k);
                 }
-                bool reuse = k->h1.keep_alive && k->h1.status != 101 && !q->close_after && at == (size_t)n;
+                bool reuse =
+                    k->h1.keep_alive && k->h1.status != 101 && !q->close_after && !q->says_close && at == (size_t)n;
                 finish(q, HX_OK, 0, !reuse);
                 break;
             }

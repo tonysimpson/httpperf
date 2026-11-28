@@ -404,3 +404,14 @@ async def test_an_https_request_tunnels_through_the_proxy(wire, proxy_environmen
         with pytest.raises(httpperf.RequestError):
             await s.get("https://example.invalid/")
     assert wire.head().startswith("CONNECT example.invalid:443 HTTP/1.1\r\n")
+
+
+@pytest.mark.xfail(
+    httpperf._httpperf.__name__ == "httpperf._httpperf",
+    reason="curl reuses the connection unless the server echoes Connection: close",
+    strict=True,
+)
+async def test_a_request_sent_with_connection_close_does_not_leave_its_connection_for_reuse(wire, s):
+    await s.get(wire.url, headers={"Connection": "close"})
+    await s.get(wire.url)
+    assert wire.connections == 2
