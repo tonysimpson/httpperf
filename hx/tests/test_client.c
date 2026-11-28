@@ -634,6 +634,29 @@ static void test_an_upload_with_a_length_is_sent_as_it_comes(void) {
     finish_client(c);
 }
 
+static void test_an_upload_shorter_than_its_length_fails_at_once(void) {
+    hx_client *c = client(0);
+    outcome o = {0};
+    hx_request r = upload(5);
+    hx_req *q = hx_request_start(c, &r, &o);
+    hx_request_send(q, "hel", 3);
+    CHECK(hx_request_end_body(q) == -1);
+    run(c, &o, 1, 200);
+    CHECK(o.done == 1 && o.last.error == HX_ERR_INVALID);
+    finish_client(c);
+}
+
+static void test_an_upload_longer_than_its_length_fails(void) {
+    hx_client *c = client(0);
+    outcome o = {0};
+    hx_request r = upload(5);
+    hx_req *q = hx_request_start(c, &r, &o);
+    CHECK(hx_request_send(q, "hello world", 11) == -1);
+    run(c, &o, 1, 200);
+    CHECK(o.done == 1 && o.last.error == HX_ERR_INVALID);
+    finish_client(c);
+}
+
 static void test_an_upload_of_unknown_length_is_chunked(void) {
     hx_client *c = client(0);
     outcome o = {0};
@@ -809,6 +832,8 @@ int main(void) {
     test_closing_a_pool_closes_its_idle_connections();
     test_closing_a_pool_closes_a_busy_connection_once_its_request_ends();
     test_an_upload_with_a_length_is_sent_as_it_comes();
+    test_an_upload_shorter_than_its_length_fails_at_once();
+    test_an_upload_longer_than_its_length_fails();
     test_an_upload_of_unknown_length_is_chunked();
     test_an_upload_asks_for_its_body_once_the_headers_are_sent();
     test_a_response_before_the_whole_upload_closes_the_connection();

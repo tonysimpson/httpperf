@@ -72,6 +72,12 @@ async def test_other_requests_carry_on_while_an_upload_waits(s, server):
     assert (await upload).body == b"a"
 
 
+async def test_an_iterable_shorter_than_its_content_length_fails_without_waiting(s, server):
+    with pytest.raises(httpperf.RequestError) as failure:
+        await s.post(server.url, data=iter([b"hello"]), headers={"Content-Length": "10"}, timeout=5)
+    assert not isinstance(failure.value, httpperf.Timeout)
+
+
 async def test_an_error_in_the_source_is_raised(s, server):
     def failing():
         yield b"a"

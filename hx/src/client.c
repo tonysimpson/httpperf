@@ -105,6 +105,7 @@ struct hx_req {
     uint64_t pool;
     bool upload;
     bool chunked;
+    int64_t upload_left;
     bool body_done;
     bool asked;
     bool paused;
@@ -1023,6 +1024,7 @@ static void start(hx_client *c, const hx_request *r, struct hx_req *q) {
     q->upload = r->upload || r->upgrade;
     q->upgrade = r->upgrade;
     q->chunked = r->upload && !r->upgrade && r->upload_size < 0;
+    q->upload_left = r->upload && !r->upgrade && r->upload_size >= 0 ? r->upload_size : -1;
     q->fresh = r->fresh_connection;
     q->close_after = r->close_after;
     q->port = r->port;
@@ -1193,10 +1195,13 @@ static int h3_body(struct hx_req *q, const char *data, size_t len, bool end) {
     return 0;
 }
 
-static int body_lost(struct hx_req *q) {
+static int body_lost(struct hx_req *q, hx_error error) {
     if (!q->done) {
         hx_client *c = q->client;
-        finish(q, HX_ERR_NOMEM, 0, true);
+        if (error == HX_ERR_INVALID) {
+            q->detail = "upload length differs from its declared size";
+        }
+        finish(q, error, 0, true);
         process_dirty(c);
     }
     return -1;
@@ -1231,7 +1236,13 @@ int hx_request_send(hx_req *q, const char *data, size_t len) {
     if (len == 0) {
         return 0;
     }
-    return send_body(q, data, len) == 0 ? 0 : body_lost(q);
+    if (q->upload_left >= 0) {
+        if ((uint64_t)q->upload_left < len) {
+            return body_lost(q, HX_ERR_INVALID);
+        }
+        q->upload_left -= (int64_t)len;
+    }
+    return send_body(q, data, len) == 0 ? 0 : body_lost(q, HX_ERR_NOMEM);
 }
 
 static int end_body(struct hx_req *q) {
@@ -1256,7 +1267,10 @@ int hx_request_end_body(hx_req *q) {
     if (q->done || !q->upload || q->body_done) {
         return -1;
     }
-    return end_body(q) == 0 ? 0 : body_lost(q);
+    if (q->upload_left > 0) {
+        return body_lost(q, HX_ERR_INVALID);
+    }
+    return end_body(q) == 0 ? 0 : body_lost(q, HX_ERR_NOMEM);
 }
 
 static void receive_ready(conn *k);
