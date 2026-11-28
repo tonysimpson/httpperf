@@ -1193,13 +1193,16 @@ static int h3_body(struct hx_req *q, const char *data, size_t len, bool end) {
     return 0;
 }
 
-int hx_request_send(hx_req *q, const char *data, size_t len) {
-    if (q->done || !q->upload || q->body_done) {
-        return -1;
+static int body_lost(struct hx_req *q) {
+    if (!q->done) {
+        hx_client *c = q->client;
+        finish(q, HX_ERR_NOMEM, 0, true);
+        process_dirty(c);
     }
-    if (len == 0) {
-        return 0;
-    }
+    return -1;
+}
+
+static int send_body(struct hx_req *q, const char *data, size_t len) {
     if (q->h3_offer) {
         return h3_body(q, data, len, false);
     }
@@ -1221,10 +1224,17 @@ int hx_request_send(hx_req *q, const char *data, size_t len) {
     return 0;
 }
 
-int hx_request_end_body(hx_req *q) {
+int hx_request_send(hx_req *q, const char *data, size_t len) {
     if (q->done || !q->upload || q->body_done) {
         return -1;
     }
+    if (len == 0) {
+        return 0;
+    }
+    return send_body(q, data, len) == 0 ? 0 : body_lost(q);
+}
+
+static int end_body(struct hx_req *q) {
     if (q->h3_offer) {
         q->body_done = true;
         return h3_body(q, NULL, 0, true);
@@ -1240,6 +1250,13 @@ int hx_request_end_body(hx_req *q) {
     q->body_done = true;
     body_written(q);
     return 0;
+}
+
+int hx_request_end_body(hx_req *q) {
+    if (q->done || !q->upload || q->body_done) {
+        return -1;
+    }
+    return end_body(q) == 0 ? 0 : body_lost(q);
 }
 
 static void receive_ready(conn *k);

@@ -17,6 +17,7 @@
 
 #include "../include/hx.h"
 #include "../src/ng.h"
+#include "h3_server.h"
 
 #undef malloc
 #undef calloc
@@ -141,7 +142,7 @@ static void start_server(void) {
 #define CERT "build/hx/tls-cert.pem"
 #define KEY "build/hx/tls-key.pem"
 
-static int tls_port, h2_port;
+static int tls_port, h2_port, h3_port;
 static SSL_CTX *tls_ctx, *h2_ctx;
 
 static void tls_reply(SSL *ssl, const char *r) { SSL_write(ssl, r, (int)strlen(r)); }
@@ -420,9 +421,9 @@ static hx_request get(const char *target) {
 }
 
 static hx_request tls_get(const char *target, hx_http http) {
-    static char authority[2][32];
-    int port = http == HX_HTTP2 ? h2_port : tls_port;
-    char *a = authority[http == HX_HTTP2];
+    static char authority[3][32];
+    int port = http == HX_HTTP3 ? h3_port : http == HX_HTTP2 ? h2_port : tls_port;
+    char *a = authority[http];
     snprintf(a, 32, "127.0.0.1:%d", port);
     return (hx_request){.method = "GET",
                         .host = "127.0.0.1",
@@ -470,7 +471,7 @@ static bool settled(const outcome *o, int n, const char *body, int version) {
     return true;
 }
 
-static int version_of(const hx_request *r) { return r->http == HX_HTTP2 ? 20 : 11; }
+static int version_of(const hx_request *r) { return r->http == HX_HTTP3 ? 30 : r->http == HX_HTTP2 ? 20 : 11; }
 
 static bool one_request(const hx_request *r, const char *body) {
     hx_client *c = new_client();
@@ -653,6 +654,46 @@ static bool an_h2_cancel(void) {
     return cancelled(&r);
 }
 
+#ifdef HX_H3
+static bool an_h3_get(void) {
+    hx_request r = tls_get("/", HX_HTTP3);
+    return one_request(&r, "ok");
+}
+
+static bool an_h3_body(void) {
+    hx_request r = tls_get("/count", HX_HTTP3);
+    r.method = "POST";
+    r.body = "hello";
+    r.body_len = 5;
+    return one_request(&r, "5");
+}
+
+static bool an_h3_reused_connection(void) {
+    hx_request r = tls_get("/", HX_HTTP3);
+    return one_after_another(&r, false, "ok");
+}
+
+static bool a_resumed_h3_session(void) {
+    hx_request r = tls_get("/", HX_HTTP3);
+    return one_after_another(&r, true, "ok");
+}
+
+static bool h3_streams_at_once(void) {
+    hx_request r = tls_get("/", HX_HTTP3);
+    return four_at_once(&r, "ok");
+}
+
+static bool an_h3_upload(void) {
+    hx_request r = tls_get("/count", HX_HTTP3);
+    return streamed(&r, "5");
+}
+
+static bool an_h3_cancel(void) {
+    hx_request r = tls_get("/slow", HX_HTTP3);
+    return cancelled(&r);
+}
+#endif
+
 static void torture(const char *name, bool (*scenario)(void)) {
     atomic_store(&fail_at, 0);
     atomic_store(&allocations, 0);
@@ -703,6 +744,21 @@ int main(void) {
     torture("HTTP/2 streams at once", h2_streams_at_once);
     torture("an HTTP/2 upload", an_h2_upload);
     torture("an HTTP/2 cancel", an_h2_cancel);
+#ifdef HX_H3
+    h3_port = h3_server_start(CERT, KEY);
+    if (h3_port < 0) {
+        printf("could not start the HTTP/3 server\n");
+        return 1;
+    }
+    torture("an HTTP/3 GET", an_h3_get);
+    torture("an HTTP/3 body", an_h3_body);
+    torture("a reused HTTP/3 connection", an_h3_reused_connection);
+    torture("a resumed HTTP/3 session", a_resumed_h3_session);
+    torture("HTTP/3 streams at once", h3_streams_at_once);
+    torture("an HTTP/3 upload", an_h3_upload);
+    torture("an HTTP/3 cancel", an_h3_cancel);
+    h3_server_stop();
+#endif
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;
 }
