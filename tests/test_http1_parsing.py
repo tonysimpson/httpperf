@@ -5,6 +5,11 @@ import pytest
 import httpperf
 
 hx_only = pytest.mark.skipif(httpperf._httpperf.__name__ == "httpperf._httpperf", reason="curl accepts it")
+unfolded_before_curl_8_18 = pytest.mark.xfail(
+    getattr(httpperf._httpperf, "libcurl_version_num", 0x081200) < 0x081200,
+    reason="libcurl before 8.18 passes the continuation line on separately",
+    strict=True,
+)
 
 
 def chunked(wire, body):
@@ -21,11 +26,13 @@ async def test_a_chunk_extension_after_whitespace_is_ignored(wire, s):
     assert (await s.get(wire.url)).body == b"ok"
 
 
+@unfolded_before_curl_8_18
 async def test_a_folded_header_is_joined_with_spaces(wire, s):
     wire.reply = b"HTTP/1.1 200 OK\r\nX-A: b\r\n c\r\nContent-Length: 2\r\n\r\nok"
     assert re.fullmatch("b +c", (await s.get(wire.url)).headers["X-A"])
 
 
+@unfolded_before_curl_8_18
 async def test_a_header_folded_with_a_tab_is_joined_with_spaces(wire, s):
     wire.reply = b"HTTP/1.1 200 OK\r\nX-A: b\r\n\tc\r\nContent-Length: 2\r\n\r\nok"
     assert re.fullmatch("b[ \t]+c", (await s.get(wire.url)).headers["X-A"])
