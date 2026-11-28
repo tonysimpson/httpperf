@@ -78,9 +78,18 @@ static int inflate_into(hx_decoder *d, int i, const unsigned char *in, size_t le
         z->avail_out = (uInt)(out->cap - out->len);
         int rc = inflate(z, Z_NO_FLUSH);
         out->len = out->cap - z->avail_out;
-        if (rc == Z_STREAM_END) {
+        if (rc == Z_STREAM_END && !d->gzip[i]) {
             d->ended[i] = true;
             return 0;
+        }
+        if (rc == Z_STREAM_END) {
+            if (inflateReset(z) != Z_OK) {
+                return -1;
+            }
+            if (z->avail_in == 0) {
+                return 0;
+            }
+            continue;
         }
         if (rc == Z_BUF_ERROR) {
             return 0;

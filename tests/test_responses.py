@@ -68,6 +68,15 @@ async def test_a_body_gzipped_twice(wire, s):
     assert (await s.get(wire.url)).body == b"hello"
 
 
+@pytest.mark.xfail(
+    httpperf._httpperf.__name__ == "httpperf._httpperf", reason="curl stops after the first gzip member", strict=True
+)
+async def test_a_gzip_body_of_several_members(wire, s):
+    body = gzip.compress(b"hello ") + gzip.compress(b"world")
+    reply(wire, b"HTTP/1.1 200 OK\nContent-Encoding: gzip\nContent-Length: %d\n" % len(body), body)
+    assert (await s.get(wire.url)).body == b"hello world"
+
+
 @pytest.mark.parametrize("wbits", [zlib.MAX_WBITS, -zlib.MAX_WBITS])
 async def test_deflate_with_and_without_a_zlib_header(wire, s, wbits):
     c = zlib.compressobj(wbits=wbits)

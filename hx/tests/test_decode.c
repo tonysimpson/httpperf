@@ -110,6 +110,30 @@ static void test_an_unknown_coding_is_refused(void) {
     hx_decoder_free(&d);
 }
 
+static void test_every_member_of_a_gzip_body_is_decoded(void) {
+    char z[512];
+    size_t n = gzip("hello ", 6, z, sizeof(z));
+    n += gzip("world", 5, z + n, sizeof(z) - n);
+    CHECK(decodes_to("gzip", z, n, n, "hello world"));
+}
+
+static void test_gzip_members_split_across_feeds_are_all_decoded(void) {
+    char z[512];
+    size_t n = gzip("hello ", 6, z, sizeof(z));
+    n += gzip("world", 5, z + n, sizeof(z) - n);
+    CHECK(decodes_to("gzip", z, n, 1, "hello world"));
+}
+
+static void test_bytes_after_a_gzip_member_that_are_not_gzip_are_an_error(void) {
+    char z[512];
+    size_t n = gzip("hello", 5, z, sizeof(z));
+    memcpy(z + n, "junk", 4);
+    int rc;
+    hx_buf out = decode("gzip", z, n + 4, n + 4, &rc);
+    CHECK(rc == -1);
+    hx_buf_free(&out);
+}
+
 static void test_corrupt_gzip_is_an_error(void) {
     int rc;
     hx_buf out = decode("gzip", "not gzip at all", 15, 15, &rc);
@@ -128,6 +152,9 @@ int main(void) {
     test_identity_alone_needs_no_decoding();
     test_an_unknown_coding_is_refused();
     test_corrupt_gzip_is_an_error();
+    test_every_member_of_a_gzip_body_is_decoded();
+    test_gzip_members_split_across_feeds_are_all_decoded();
+    test_bytes_after_a_gzip_member_that_are_not_gzip_are_an_error();
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;
 }
