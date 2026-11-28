@@ -422,6 +422,14 @@ static void test_a_reset_with_no_error_before_the_end_is_an_error(void) {
     finish_client(c);
 }
 
+static void test_a_response_after_the_server_stops_reading_the_upload_arrives(void) {
+    hx_client *c = client(0);
+    outcome o = upload_to(c, "/stop", 4 << 20, 4 << 20, 4096);
+    CHECK(o.to_send > 0);
+    CHECK(o.status == 200 && o.last.error == HX_OK && o.body_len == 2 && memcmp(o.body, "ok", 2) == 0);
+    finish_client(c);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     port = h3_server_start(CERT, KEY);
@@ -455,6 +463,7 @@ int main(void) {
     test_a_slow_response_times_out_after_connecting();
     test_cancelled_paused_streams_give_back_the_connection_window();
     test_a_reset_with_no_error_before_the_end_is_an_error();
+    test_a_response_after_the_server_stops_reading_the_upload_arrives();
     h3_server_stop();
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

@@ -45,6 +45,8 @@ typedef struct h3_stream {
     bool refused;
     bool hold;
     int cut;
+    bool stop;
+    bool stopped;
 } h3_stream;
 
 struct h3_conn {
@@ -186,7 +188,8 @@ static nghttp3_nv header(const char *name, const char *value) {
 
 static int respond(h3_stream *s) {
     const char *status = "200";
-    if (strcmp(s->path, "/") == 0 || strcmp(s->path, "/slow") == 0 || strcmp(s->path, "/refuse") == 0) {
+    if (strcmp(s->path, "/") == 0 || strcmp(s->path, "/slow") == 0 || strcmp(s->path, "/refuse") == 0 ||
+        strcmp(s->path, "/stop") == 0) {
         s->body = "ok";
     } else if (strcmp(s->path, "/big") == 0) {
         s->body = big_body;
@@ -245,6 +248,11 @@ static int on_end_headers(nghttp3_conn *http, int64_t id, int fin, void *user, v
     if (strcmp(s->path, "/refuse") == 0 && (c->refusing || __atomic_exchange_n(&refuse_next, 0, __ATOMIC_SEQ_CST))) {
         c->refusing = true;
         s->refuse = true;
+    } else if (strcmp(s->path, "/stop") == 0) {
+        s->stop = true;
+        if (respond(s) != 0) {
+            return NGHTTP3_ERR_CALLBACK_FAILURE;
+        }
     } else if (strcmp(s->path, "/cut") == 0) {
         s->hold = true;
         s->cut = 1;
@@ -281,7 +289,7 @@ static int on_deferred_consume(nghttp3_conn *http, int64_t id, size_t n, void *u
 
 static int on_end_stream(nghttp3_conn *http, int64_t id, void *user, void *stream_user) {
     h3_stream *s = stream_user;
-    if (s == NULL || s->refuse || s->hold) {
+    if (s == NULL || s->refuse || s->hold || s->stop) {
         return 0;
     }
     if (strcmp(s->path, "/slow") == 0) {
@@ -630,6 +638,11 @@ static void refuse_streams(h3_conn *c) {
         if (s->refuse && !s->refused) {
             s->refused = true;
             ngtcp2_conn_shutdown_stream(c->quic, 0, s->id, NGHTTP3_H3_REQUEST_REJECTED);
+        }
+        if (s->stop && !s->stopped) {
+            s->stopped = true;
+            nghttp3_conn_shutdown_stream_read(c->http, s->id);
+            ngtcp2_conn_shutdown_stream_read(c->quic, 0, s->id, NGHTTP3_H3_NO_ERROR);
         }
         if (s->cut == 2) {
             s->cut = 3;
