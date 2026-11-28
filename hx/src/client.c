@@ -46,6 +46,7 @@ typedef struct conn {
     uint64_t pool;
     bool closing;
     int64_t connect_deadline;
+    int64_t attempt_deadline;
     struct sockaddr_storage addrs[MAX_ADDRS];
     socklen_t addr_lens[MAX_ADDRS];
     int addr_count;
@@ -773,6 +774,31 @@ static int connect_next(conn *k) {
     return -1;
 }
 
+static void pace_attempt(conn *k) {
+    k->attempt_deadline = 0;
+    size_t left = k->addr_count - k->addr_next;
+    if (left == 0 || k->connect_deadline == 0 || k->http == HX_HTTP3) {
+        return;
+    }
+    int64_t t = now(k->client);
+    k->attempt_deadline = t + (k->connect_deadline - t) / (int64_t)(left + 1);
+    schedule(k->client, k->attempt_deadline);
+}
+
+static void next_address(conn *k, int err) {
+    hx_client *c = k->client;
+    k->connect_errno = err;
+    watch(k, 0);
+    c->by_fd[k->fd] = NULL;
+    close(k->fd);
+    k->fd = -1;
+    if (connect_next(k) == -1) {
+        fail(k, HX_ERR_CONNECT, k->connect_errno);
+        return;
+    }
+    pace_attempt(k);
+}
+
 static bool released_room(hx_client *c, size_t want) {
     if (c->released_cap >= want) {
         return true;
@@ -842,6 +868,7 @@ static conn *conn_open(hx_client *c, struct hx_req *q, const struct addrinfo *ai
         k->connect_deadline = q->times[HX_T_START] + q->connect_timeout;
         schedule(c, k->connect_deadline);
     }
+    pace_attempt(k);
     return k;
 }
 
@@ -1513,17 +1540,10 @@ static void connected(conn *k) {
     socklen_t len = sizeof(err);
     getsockopt(k->fd, SOL_SOCKET, SO_ERROR, &err, &len);
     if (err != 0) {
-        hx_client *c = k->client;
-        k->connect_errno = err;
-        watch(k, 0);
-        c->by_fd[k->fd] = NULL;
-        close(k->fd);
-        k->fd = -1;
-        if (connect_next(k) == -1) {
-            fail(k, HX_ERR_CONNECT, k->connect_errno);
-        }
+        next_address(k, err);
         return;
     }
+    k->attempt_deadline = 0;
     struct hx_req *q = k->req;
     q->times[HX_T_CONNECT] = now(k->client);
     if (k->tls != NULL && q->proxy_host[0]) {
@@ -2658,6 +2678,15 @@ void hx_client_on_timer(hx_client *c) {
             }
             if (expiry > 0 && (next == 0 || expiry < next)) {
                 next = expiry;
+            }
+        }
+        if (k->state == CONN_CONNECTING && k->attempt_deadline > 0) {
+            if (k->attempt_deadline <= t) {
+                next_address(k, ETIMEDOUT);
+                continue;
+            }
+            if (next == 0 || k->attempt_deadline < next) {
+                next = k->attempt_deadline;
             }
         }
         int64_t deadline = k->state == CONN_IDLE && k->idle_timeout > 0 ? k->idle_since + k->idle_timeout

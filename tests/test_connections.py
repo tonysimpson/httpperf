@@ -443,3 +443,43 @@ async def test_a_get_reset_on_a_reused_connection_is_retried(s):
     await s.get(url)
     assert (await s.get(url)).body == b"ok"
     listener.close()
+
+
+def silent_ipv6_then_working_ipv4():
+    for _ in range(20):
+        silent = socket.socket(socket.AF_INET6)
+        silent.bind(("::1", 0))
+        port = silent.getsockname()[1]
+        working = socket.socket()
+        try:
+            working.bind(("127.0.0.1", port))
+        except OSError:
+            silent.close()
+            working.close()
+            continue
+        silent.listen(0)
+        filler = socket.create_connection(("::1", port))
+        working.listen()
+        return silent, filler, working, port
+    raise RuntimeError("no free port on both addresses")
+
+
+def answer_once(listener):
+    connection, _ = listener.accept()
+    with connection, connection.makefile("rb") as reader:
+        while reader.readline() != b"\r\n":
+            pass
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="a full listen queue doesn't drop connections on macOS")
+async def test_a_first_address_that_never_answers_leaves_time_for_the_next(s):
+    if [a[4][0] for a in socket.getaddrinfo("localhost", 80, type=socket.SOCK_STREAM)][:2] != ["::1", "127.0.0.1"]:
+        pytest.skip("localhost doesn't resolve to ::1 then 127.0.0.1")
+    silent, filler, working, port = silent_ipv6_then_working_ipv4()
+    threading.Thread(target=answer_once, args=(working,), daemon=True).start()
+    try:
+        assert (await s.get("http://localhost:%d/" % port, connect_timeout=2)).body == b"ok"
+    finally:
+        for sock in (filler, silent, working):
+            sock.close()
