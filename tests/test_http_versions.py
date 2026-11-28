@@ -14,7 +14,6 @@ from hypercorn.config import Config
 
 import httpperf
 
-
 GZIPPED = gzip.compress(b"hello world")
 GZIP_BODIES = {"/gzip": GZIPPED, "/cut-gzip": GZIPPED[:-4]}
 
