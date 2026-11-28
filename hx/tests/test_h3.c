@@ -362,6 +362,15 @@ static void test_a_request_on_a_reused_connection_closed_with_no_error_is_retrie
     finish_client(c);
 }
 
+static void test_a_response_slower_than_the_idle_timeout_still_arrives(void) {
+    h3_server_set_idle_timeout_ms(300);
+    hx_client *c = client(0);
+    outcome o = fetch(c, get("/sleepy"));
+    h3_server_set_idle_timeout_ms(10000);
+    CHECK(o.last.error == HX_OK && o.status == 200);
+    finish_client(c);
+}
+
 static void test_a_server_hanging_up_fails_the_request(void) {
     hx_client *c = client(0);
     outcome o = fetch(c, get("/hang-up"));
@@ -475,6 +484,7 @@ int main(void) {
     test_a_server_hanging_up_fails_the_request();
     test_a_head_over_the_limit_is_an_error();
     test_a_request_on_a_reused_connection_closed_with_no_error_is_retried();
+    test_a_response_slower_than_the_idle_timeout_still_arrives();
     test_an_untrusted_certificate_fails_verification();
     test_nothing_listening_fails_the_request();
     test_a_server_that_never_answers_times_out_connecting();

@@ -26,6 +26,7 @@
 #define conn_streams_left ngtcp2_conn_get_streams_bidi_left2
 #define conn_closing ngtcp2_conn_in_closing_period2
 #define conn_draining ngtcp2_conn_in_draining_period2
+#define conn_remote_params ngtcp2_conn_get_remote_transport_params2
 typedef ngtcp2_stateless_reset_token reset_token;
 #define TOKEN_DATA(t) ((t)->data)
 #else
@@ -33,6 +34,7 @@ typedef ngtcp2_stateless_reset_token reset_token;
 #define conn_streams_left ngtcp2_conn_get_streams_bidi_left
 #define conn_closing ngtcp2_conn_in_closing_period
 #define conn_draining ngtcp2_conn_in_draining_period
+#define conn_remote_params ngtcp2_conn_get_remote_transport_params
 typedef uint8_t reset_token;
 #define TOKEN_DATA(t) (t)
 #endif
@@ -256,6 +258,10 @@ static int on_rx_key(ngtcp2_conn *conn, ngtcp2_encryption_level level, void *use
 
 static int on_handshake_done(ngtcp2_conn *conn, void *user) {
     ((hx_h3 *)user)->ready = true;
+    const ngtcp2_transport_params *p = conn_remote_params(conn);
+    if (p != NULL && p->max_idle_timeout > 0) {
+        ngtcp2_conn_set_keep_alive_timeout(conn, p->max_idle_timeout / 2);
+    }
     return 0;
 }
 

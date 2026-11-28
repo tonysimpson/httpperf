@@ -91,6 +91,7 @@ static struct {
 static int connections;
 static int refuse_next;
 static int close_next;
+static ngtcp2_duration idle_timeout = 10 * NGTCP2_SECONDS;
 static char big_body[100000];
 static char huge_body[2 << 20];
 
@@ -191,7 +192,7 @@ static nghttp3_nv header(const char *name, const char *value) {
 static int respond(h3_stream *s) {
     const char *status = "200";
     if (strcmp(s->path, "/") == 0 || strcmp(s->path, "/slow") == 0 || strcmp(s->path, "/refuse") == 0 ||
-        strcmp(s->path, "/stop") == 0 || strcmp(s->path, "/close") == 0) {
+        strcmp(s->path, "/stop") == 0 || strcmp(s->path, "/close") == 0 || strcmp(s->path, "/sleepy") == 0) {
         s->body = "ok";
     } else if (strcmp(s->path, "/big") == 0) {
         s->body = big_body;
@@ -312,6 +313,10 @@ static int on_end_stream(nghttp3_conn *http, int64_t id, void *user, void *strea
     }
     if (strcmp(s->path, "/slow") == 0) {
         s->due = now() + SLOW_DELAY;
+        return 0;
+    }
+    if (strcmp(s->path, "/sleepy") == 0) {
+        s->due = now() + NGTCP2_SECONDS;
         return 0;
     }
     return respond(s) == 0 ? 0 : NGHTTP3_ERR_CALLBACK_FAILURE;
@@ -530,7 +535,7 @@ static h3_conn *new_conn(const ngtcp2_pkt_hd *hd, struct sockaddr_storage *peer,
     params.initial_max_data = 4 * 1024 * 1024;
     params.initial_max_streams_bidi = 128;
     params.initial_max_streams_uni = 16;
-    params.max_idle_timeout = 10 * NGTCP2_SECONDS;
+    params.max_idle_timeout = __atomic_load_n(&idle_timeout, __ATOMIC_SEQ_CST);
     params.active_connection_id_limit = 7;
     params.original_dcid = hd->dcid;
     params.original_dcid_present = 1;
@@ -869,6 +874,10 @@ int h3_server_connections(void) { return __atomic_load_n(&connections, __ATOMIC_
 void h3_server_refuse_next_connection(void) { __atomic_store_n(&refuse_next, 1, __ATOMIC_SEQ_CST); }
 
 void h3_server_close_on_next_request(void) { __atomic_store_n(&close_next, 1, __ATOMIC_SEQ_CST); }
+
+void h3_server_set_idle_timeout_ms(int ms) {
+    __atomic_store_n(&idle_timeout, (ngtcp2_duration)ms * NGTCP2_MILLISECONDS, __ATOMIC_SEQ_CST);
+}
 
 void h3_server_stop(void) {
     if (srv.wake[1] >= 0) {
