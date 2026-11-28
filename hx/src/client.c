@@ -1971,8 +1971,11 @@ static nghttp2_nv *request_nv(struct hx_req *q, size_t *count, char **names_out,
             if (nl == 4 && strncasecmp(line, "host", 4) == 0) {
                 nva[authority_at].value = (uint8_t *)v;
                 nva[authority_at].valuelen = (size_t)(stop - v);
-            } else if (!hop_header(line, nl) && !(nl == 2 && strncasecmp(line, "te", 2) == 0 &&
-                                                  !((size_t)(stop - v) == 8 && strncasecmp(v, "trailers", 8) == 0))) {
+            } else if (nl == 2 && strncasecmp(line, "te", 2) == 0) {
+                if ((size_t)(stop - v) == 8 && strncasecmp(v, "trailers", 8) == 0) {
+                    nva[n++] = (nghttp2_nv){(uint8_t *)"te", (uint8_t *)"trailers", 2, 8, 0};
+                }
+            } else if (!hop_header(line, nl)) {
                 nva[n++] = (nghttp2_nv){(uint8_t *)lname, (uint8_t *)v, nl, (size_t)(stop - v), 0};
             }
         }

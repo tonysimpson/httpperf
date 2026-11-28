@@ -47,6 +47,7 @@ typedef struct {
     size_t len, at;
     size_t received;
     char text[32];
+    char te[32];
 } stream;
 
 static nghttp2_ssize send_body(nghttp2_session *ng, int32_t id, uint8_t *buf, size_t len, uint32_t *flags,
@@ -73,6 +74,9 @@ static int on_header(nghttp2_session *ng, const nghttp2_frame *frame, const uint
     stream *s = nghttp2_session_get_stream_user_data(ng, frame->hd.stream_id);
     if (s != NULL && namelen == 5 && memcmp(name, ":path", 5) == 0 && valuelen < sizeof(s->path)) {
         memcpy(s->path, value, valuelen);
+    }
+    if (s != NULL && namelen == 2 && memcmp(name, "te", 2) == 0 && valuelen < sizeof(s->te)) {
+        memcpy(s->te, value, valuelen);
     }
     return 0;
 }
@@ -144,6 +148,9 @@ static int on_frame(nghttp2_session *ng, const nghttp2_frame *frame, void *user)
     } else if (strcmp(s->path, "/count") == 0) {
         s->len = (size_t)snprintf(s->text, sizeof(s->text), "%zu", s->received);
         s->body = s->text;
+    } else if (strcmp(s->path, "/te") == 0) {
+        s->body = s->te;
+        s->len = strlen(s->te);
     } else {
         s->body = "ok";
         s->len = 2;
@@ -623,6 +630,17 @@ static void test_a_goaway_asking_for_http_1_1_sends_the_request_again_over_it(vo
     finish_client(c);
 }
 
+static void test_te_trailers_is_sent_in_lower_case(void) {
+    hx_client *c = client(0);
+    const char *headers[] = {"TE: Trailers"};
+    hx_request r = get("/te");
+    r.headers = headers;
+    r.header_count = 1;
+    outcome o = fetch(c, r);
+    CHECK(o.body_len == 8 && memcmp(o.body, "trailers", 8) == 0);
+    finish_client(c);
+}
+
 static void test_a_head_over_the_limit_is_an_error(void) {
     hx_client *c = client(0);
     outcome o = fetch(c, get("/many-headers"));
@@ -675,6 +693,7 @@ int main(void) {
     test_a_reply_before_the_upload_ends_is_delivered();
     test_the_connection_is_used_again_after_an_early_reply();
     test_a_head_over_the_limit_is_an_error();
+    test_te_trailers_is_sent_in_lower_case();
     test_a_stream_reset_asking_for_http_1_1_is_sent_again_over_it();
     test_a_goaway_asking_for_http_1_1_sends_the_request_again_over_it();
     test_a_request_on_a_reused_connection_that_dies_is_retried();
