@@ -1732,6 +1732,9 @@ static void stream_closed(conn *k, struct hx_req *q, bool clean, bool refused) {
                      : clean && q->headers_seen ? HX_OK
                      : clean                    ? HX_ERR_PROTOCOL
                                                 : HX_ERR_RECEIVE;
+    if (error == HX_OK && q->dec != NULL && !hx_decoder_complete(q->dec)) {
+        error = HX_ERR_DECODE;
+    }
     if (refused && !q->headers_seen && !q->retried && !(q->upload && q->held_dropped)) {
         h2_detach(k, q);
         q->held_off = 0;
@@ -2373,6 +2376,10 @@ static void receive(conn *k) {
             if (events[i].type == HX_H1_DONE) {
                 if (k->decoding) {
                     if (flush_decoded(k, q) == -1) {
+                        return;
+                    }
+                    if (!hx_decoder_complete(&k->decoder)) {
+                        fail(k, HX_ERR_DECODE, 0);
                         return;
                     }
                     end_decoding(k);

@@ -51,6 +51,7 @@ static int inflate_into(hx_decoder *d, int i, const unsigned char *in, size_t le
     if (d->ended[i] || len == 0) {
         return 0;
     }
+    d->partway[i] = true;
     if (!d->started[i]) {
         if (!d->gzip[i] && !d->have_first[i] && len == 1) {
             d->first[i] = in[0];
@@ -80,6 +81,7 @@ static int inflate_into(hx_decoder *d, int i, const unsigned char *in, size_t le
         out->len = out->cap - z->avail_out;
         if (rc == Z_STREAM_END && !d->gzip[i]) {
             d->ended[i] = true;
+            d->partway[i] = false;
             return 0;
         }
         if (rc == Z_STREAM_END) {
@@ -87,6 +89,7 @@ static int inflate_into(hx_decoder *d, int i, const unsigned char *in, size_t le
                 return -1;
             }
             if (z->avail_in == 0) {
+                d->partway[i] = false;
                 return 0;
             }
             continue;
@@ -119,12 +122,21 @@ int hx_decoder_feed(hx_decoder *d, const char *in, size_t len, hx_buf *out) {
     return 0;
 }
 
+bool hx_decoder_complete(const hx_decoder *d) {
+    for (int i = 0; i < d->count; i++) {
+        if (d->partway[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void hx_decoder_end(hx_decoder *d) {
     for (int i = 0; i < d->count; i++) {
         if (d->started[i]) {
             inflateEnd(&d->z[i]);
         }
-        d->started[i] = d->ended[i] = d->have_first[i] = false;
+        d->started[i] = d->ended[i] = d->have_first[i] = d->partway[i] = false;
     }
     d->count = 0;
 }

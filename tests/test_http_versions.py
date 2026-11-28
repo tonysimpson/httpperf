@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import importlib.util
 import os
 import socket
@@ -14,8 +15,17 @@ from hypercorn.config import Config
 import httpperf
 
 
+GZIPPED = gzip.compress(b"hello world")
+GZIP_BODIES = {"/gzip": GZIPPED, "/cut-gzip": GZIPPED[:-4]}
+
+
 async def app(scope, receive, send):
     if scope["type"] != "http":
+        return
+    if scope["path"] in GZIP_BODIES:
+        headers = [(b"content-encoding", b"gzip")]
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": GZIP_BODIES[scope["path"]]})
         return
     received = 0
     while scope["path"] == "/count":
@@ -136,6 +146,20 @@ async def test_a_streamed_upload_shares_the_connection(h2_url, version):
 @pytest.mark.parametrize("version", ALL_VERSIONS)
 async def test_responses_report_their_version(h2_url, version):
     assert (await get_with(h2_url, version)).http_version == version
+
+
+@pytest.mark.parametrize("version", ALL_VERSIONS)
+async def test_a_gzip_body_is_decoded_over_every_version(h2_url, version):
+    assert (await get_with(h2_url + "gzip", version)).body == b"hello world"
+
+
+@pytest.mark.xfail(
+    httpperf._httpperf.__name__ == "httpperf._httpperf", reason="curl accepts a cut-off gzip body", strict=True
+)
+@pytest.mark.parametrize("version", ALL_VERSIONS)
+async def test_a_cut_off_gzip_body_is_an_error_over_every_version(h2_url, version):
+    with pytest.raises(httpperf.RequestError):
+        await get_with(h2_url + "cut-gzip", version)
 
 
 @pytest.mark.parametrize("version", ALL_VERSIONS)

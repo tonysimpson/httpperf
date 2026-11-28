@@ -134,6 +134,37 @@ static void test_bytes_after_a_gzip_member_that_are_not_gzip_are_an_error(void) 
     hx_buf_free(&out);
 }
 
+static bool complete_after(const char *coding, const char *in, size_t len) {
+    hx_decoder d = {0};
+    hx_buf out = {0};
+    hx_decoder_start(&d, coding, strlen(coding));
+    bool fed = hx_decoder_feed(&d, in, len, &out) == 0;
+    bool complete = fed && hx_decoder_complete(&d);
+    hx_decoder_free(&d);
+    hx_buf_free(&out);
+    return complete;
+}
+
+static void test_a_whole_gzip_body_is_complete(void) {
+    char z[256];
+    size_t n = gzip("hello", 5, z, sizeof(z));
+    CHECK(complete_after("gzip", z, n));
+}
+
+static void test_a_cut_off_gzip_body_is_not_complete(void) {
+    char z[256];
+    size_t n = gzip("hello", 5, z, sizeof(z));
+    CHECK(!complete_after("gzip", z, n - 4));
+}
+
+static void test_a_cut_off_deflate_body_is_not_complete(void) {
+    char z[256];
+    size_t n = compress_with(MAX_WBITS, "hello", 5, z, sizeof(z));
+    CHECK(!complete_after("deflate", z, n - 2));
+}
+
+static void test_an_empty_body_is_complete(void) { CHECK(complete_after("gzip", "", 0)); }
+
 static void test_corrupt_gzip_is_an_error(void) {
     int rc;
     hx_buf out = decode("gzip", "not gzip at all", 15, 15, &rc);
@@ -152,6 +183,10 @@ int main(void) {
     test_identity_alone_needs_no_decoding();
     test_an_unknown_coding_is_refused();
     test_corrupt_gzip_is_an_error();
+    test_a_whole_gzip_body_is_complete();
+    test_a_cut_off_gzip_body_is_not_complete();
+    test_a_cut_off_deflate_body_is_not_complete();
+    test_an_empty_body_is_complete();
     test_every_member_of_a_gzip_body_is_decoded();
     test_gzip_members_split_across_feeds_are_all_decoded();
     test_bytes_after_a_gzip_member_that_are_not_gzip_are_an_error();
