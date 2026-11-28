@@ -33,3 +33,8 @@ async def test_setting_then_deleting_a_cookie_removes_it(wire, s):
 async def test_cookie_values_are_sent_back_unchanged(wire, s):
     reply(wire, b'a="q/v"', b"b=x/y", b"c=k=v")
     assert sorted((await sent_back(wire, s)).split("; ")) == ['a="q/v"', "b=x/y", "c=k=v"]
+
+
+async def test_a_secure_cookie_over_plain_http_to_a_loopback_address_is_sent_back(wire, s):
+    reply(wire, b"a=1; Secure")
+    assert await sent_back(wire, s) == "a=1"

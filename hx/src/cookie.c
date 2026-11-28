@@ -105,6 +105,12 @@ static bool is_ip(const char *host) {
     return true;
 }
 
+static bool loopback(const char *host) {
+    size_t n = strlen(host);
+    return strcasecmp(host, "localhost") == 0 || (n > 10 && strcasecmp(host + n - 10, ".localhost") == 0) ||
+           strcmp(host, "::1") == 0 || strcmp(host, "[::1]") == 0 || (strncmp(host, "127.", 4) == 0 && is_ip(host));
+}
+
 static void lower(char *s) {
     for (; *s; s++) {
         if (*s >= 'A' && *s <= 'Z') {
@@ -176,6 +182,7 @@ static bool parse_max_age(const char *s, size_t len, int64_t now, int64_t *expir
 
 bool hx_jar_set_cookie(hx_jar *j, const char *value, size_t len, const char *host, const char *path, bool secure,
                        int64_t now) {
+    secure = secure || loopback(host);
     const char *end = value + len;
     const char *semi = memchr(value, ';', len);
     const char *pair_end = semi != NULL ? semi : end;
@@ -355,6 +362,7 @@ static int send_order(const void *a, const void *b) {
 }
 
 bool hx_jar_header(hx_jar *j, const char *host, const char *path, bool secure, int64_t now, hx_buf *out) {
+    secure = secure || loopback(host);
     drop_expired(j, now);
     cookie *chosen[MAX_SENT];
     size_t count = 0;

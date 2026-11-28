@@ -140,6 +140,27 @@ static void test_a_secure_cookie_from_plain_http_is_refused(void) {
     hx_jar_free(j);
 }
 
+static void test_a_secure_cookie_from_plain_http_to_localhost_is_kept(void) {
+    hx_jar *j = hx_jar_new();
+    set(j, "a=1; Secure", "localhost", "/");
+    CHECK(hx_jar_count(j) == 1);
+    hx_jar_free(j);
+}
+
+static void test_a_secure_cookie_from_plain_http_to_a_loopback_address_is_kept(void) {
+    hx_jar *j = hx_jar_new();
+    set(j, "a=1; Secure", "127.0.0.1", "/");
+    CHECK(hx_jar_count(j) == 1);
+    hx_jar_free(j);
+}
+
+static void test_a_secure_cookie_is_sent_over_plain_http_to_localhost(void) {
+    hx_jar *j = hx_jar_new();
+    hx_jar_set_cookie(j, "a=1; Secure", 11, "localhost", "/", true, NOW);
+    CHECK(strcmp(header(j, "localhost", "/"), "a=1") == 0);
+    hx_jar_free(j);
+}
+
 static void test_a_cookie_without_an_equals_is_refused(void) {
     hx_jar *j = hx_jar_new();
     set(j, "bad", "example.com", "/");
@@ -211,6 +232,9 @@ int main(void) {
     test_an_expires_in_the_past_deletes();
     test_max_age_beats_expires();
     test_a_secure_cookie_from_plain_http_is_refused();
+    test_a_secure_cookie_from_plain_http_to_localhost_is_kept();
+    test_a_secure_cookie_from_plain_http_to_a_loopback_address_is_kept();
+    test_a_secure_cookie_is_sent_over_plain_http_to_localhost();
     test_a_cookie_without_an_equals_is_refused();
     test_values_are_kept_as_sent();
     test_longer_paths_are_sent_first();
