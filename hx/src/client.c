@@ -2133,7 +2133,7 @@ static void h3_attach(conn *k, struct hx_req *q) {
     const char *data = q->upload ? q->held.data : q->request.data + q->body_off;
     size_t len = q->upload ? q->held.len : q->request.len - q->body_off;
     if (hx_h3_send(k->quic, id, data, len, !q->upload || q->body_done) != 0) {
-        h2_fail_stream(k, q, HX_ERR_NOMEM);
+        finish(q, HX_ERR_NOMEM, 0, false);
         return;
     }
     q->sent += len;

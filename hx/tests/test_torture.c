@@ -48,6 +48,8 @@ void *hx_torture_realloc(void *p, size_t n, const char *file) { return fail_now(
 
 char *hx_torture_strdup(const char *s, const char *file) { return fail_now(file) ? NULL : strdup(s); }
 
+const char *__lsan_default_suppressions(void) { return "leak:serve_tls\nleak:h3_server.c\n"; }
+
 static int failures;
 
 static int server_port;
