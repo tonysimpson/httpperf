@@ -1,5 +1,7 @@
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <errno.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -24,6 +26,18 @@ static int failures;
     } while (0)
 
 static int server_port;
+
+int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+    static int (*real)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+    if (real == NULL) {
+        *(void **)&real = dlsym(RTLD_NEXT, "getaddrinfo");
+    }
+    if (node != NULL && strcmp(node, "slow.test") == 0) {
+        usleep(500000);
+        return EAI_NONAME;
+    }
+    return real(node, service, hints, res);
+}
 
 static bool body_complete(const char *buf, size_t len, size_t *body) {
     const char *end = strstr(buf, "\r\n\r\n");
@@ -443,6 +457,18 @@ static void test_a_cancel_during_a_lookup_gives_exactly_one_done(void) {
     finish_client(c);
 }
 
+static void test_the_connect_timeout_covers_the_lookup(void) {
+    hx_client *c = client(0);
+    outcome o = {0};
+    hx_request r = get("/");
+    r.host = "slow.test";
+    r.connect_timeout_ns = 50 * 1000000;
+    hx_request_start(c, &r, &o);
+    run(c, &o, 1, 2000);
+    CHECK(o.done == 1 && o.last.error == HX_ERR_CONNECT_TIMEOUT);
+    finish_client(c);
+}
+
 static void test_a_lookup_is_cached(void) {
     hx_client *c = client(0);
     outcome first = {0}, second = {0};
@@ -819,6 +845,7 @@ int main(void) {
     test_requests_waiting_on_one_lookup_all_complete();
     test_a_cancel_during_a_lookup_gives_exactly_one_done();
     test_a_lookup_is_cached();
+    test_the_connect_timeout_covers_the_lookup();
     test_a_slow_response_times_out();
     test_a_tls_handshake_that_never_finishes_times_out_connecting();
     test_a_cancel_gives_exactly_one_done();

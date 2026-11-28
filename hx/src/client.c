@@ -931,6 +931,9 @@ static void resolve(hx_client *c, struct hx_req *q) {
     q->lookup = l;
     q->dns_next = l->waiting;
     l->waiting = q;
+    if (q->connect_timeout > 0) {
+        schedule(c, q->times[HX_T_START] + q->connect_timeout);
+    }
 }
 
 static void resolved(hx_client *c) {
@@ -2657,10 +2660,17 @@ void hx_client_on_timer(hx_client *c) {
     int64_t next = 0;
     for (struct hx_req *q = c->reqs, *after; q != NULL; q = after) {
         after = q->next;
-        if (q->deadline > 0 && q->deadline <= t) {
+        int64_t dns_deadline =
+            q->lookup != NULL && q->connect_timeout > 0 ? q->times[HX_T_START] + q->connect_timeout : 0;
+        if ((q->deadline > 0 && q->deadline <= t) || (dns_deadline > 0 && dns_deadline <= t)) {
             finish(q, HX_ERR_TIMEOUT, 0, true);
-        } else if (q->deadline > 0 && (next == 0 || q->deadline < next)) {
+            continue;
+        }
+        if (q->deadline > 0 && (next == 0 || q->deadline < next)) {
             next = q->deadline;
+        }
+        if (dns_deadline > 0 && (next == 0 || dns_deadline < next)) {
+            next = dns_deadline;
         }
     }
     for (conn *k = c->conns, *after; k != NULL; k = after) {
