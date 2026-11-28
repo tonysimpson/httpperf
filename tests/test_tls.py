@@ -1,5 +1,7 @@
+import asyncio
 import http.server
 import os
+import socket
 import ssl
 import subprocess
 import threading
@@ -255,3 +257,70 @@ async def test_empty_ca_certificates_as_bytes_trust_nothing(tls_url):
     async with httpperf.Session(verify=b"") as s:
         with pytest.raises(httpperf.RequestError):
             await s.get(tls_url)
+
+
+class ClosingTLSServer:
+    def __init__(self, notify):
+        certs = os.path.dirname(CA)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(os.path.join(certs, "server.pem"), os.path.join(certs, "server.key"))
+        self.notify = notify
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = "https://127.0.0.1:%d/" % self.listener.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(connection,), daemon=True).start()
+
+    def handle(self, connection):
+        try:
+            tls = self.context.wrap_socket(connection, server_side=True)
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += tls.recv(65536)
+            if b"chunked" in data.lower():
+                while not data.endswith(b"0\r\n\r\n"):
+                    data += tls.recv(65536)
+            tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            if self.notify:
+                tls.unwrap().close()
+            else:
+                tls.close()
+        except (OSError, ssl.SSLError):
+            connection.close()
+
+
+@pytest.mark.parametrize("notify", [True, False], ids=["close_notify", "no_close_notify"])
+@pytest.mark.parametrize("wait", [0, 0.2], ids=["at_once", "after_the_close"])
+async def test_a_request_after_a_tls_server_closed_the_connection_succeeds(notify, wait):
+    server = ClosingTLSServer(notify)
+    async with httpperf.Session(verify=CA) as s:
+        await s.get(server.url)
+        await asyncio.sleep(wait)
+        assert (await s.get(server.url)).body == b"ok"
+    server.listener.close()
+
+
+def pieces():
+    yield b"a" * 1000
+    yield b"b" * 1000
+
+
+@pytest.mark.xfail(
+    httpperf._httpperf.__name__ == "httpperf._httpperf",
+    reason="curl reuses the closed connection and can't send the upload again",
+    strict=False,
+)
+@pytest.mark.parametrize("notify", [True, False], ids=["close_notify", "no_close_notify"])
+async def test_an_upload_after_a_tls_server_closed_an_idle_connection_succeeds(notify):
+    server = ClosingTLSServer(notify)
+    async with httpperf.Session(verify=CA) as s:
+        await s.get(server.url)
+        await asyncio.sleep(0.2)
+        assert (await s.post(server.url, data=pieces())).body == b"ok"
+    server.listener.close()
