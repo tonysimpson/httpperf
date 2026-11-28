@@ -74,6 +74,28 @@ static void test_fragments_carry_their_kind_and_cont(void) {
           s.flags[1] == (HX_WS_TEXT | HX_WS_FINAL));
 }
 
+static void test_a_ping_split_across_reads_is_one_record(void) {
+    hx_ws_reader r = {0};
+    seen s = {0};
+    read_bytes(&r,
+               "\x89\x04"
+               "ab",
+               4, &s);
+    read_bytes(&r, "cd", 2, &s);
+    CHECK(s.count == 1 && s.flags[0] == (HX_WS_PING | HX_WS_FINAL) && s.len == 4 && memcmp(s.data, "abcd", 4) == 0);
+}
+
+static void test_a_message_ending_in_an_empty_final_frame_ends(void) {
+    hx_ws_reader r = {0};
+    seen s = {0};
+    read_bytes(&r,
+               "\x01\x01"
+               "a"
+               "\x80\x00",
+               5, &s);
+    CHECK(s.count == 2 && s.flags[1] == (HX_WS_TEXT | HX_WS_FINAL) && s.len == 1);
+}
+
 static void test_an_empty_close_is_one_record(void) {
     hx_ws_reader r = {0};
     seen s = {0};
@@ -134,6 +156,8 @@ int main(void) {
     test_a_frame_split_anywhere_arrives_whole();
     test_a_16_bit_length_is_read();
     test_fragments_carry_their_kind_and_cont();
+    test_a_ping_split_across_reads_is_one_record();
+    test_a_message_ending_in_an_empty_final_frame_ends();
     test_an_empty_close_is_one_record();
     test_a_masked_frame_from_the_server_is_an_error();
     test_a_continuation_without_a_start_is_an_error();

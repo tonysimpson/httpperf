@@ -32,6 +32,8 @@ typedef struct {
     uint64_t left;
     uint32_t flags;
     uint32_t kind;
+    char control[125];
+    size_t control_len;
 } hx_ws_reader;
 
 int hx_ws_read(hx_ws_reader *r, const char *data, size_t len, hx_ws_emit emit, void *ctx);

@@ -1,5 +1,7 @@
 #include "ws.h"
 
+#include <string.h>
+
 #include "compat.h"
 
 static uint8_t opcode(hx_ws_writer *w, uint32_t flags, bool *fin) {
@@ -97,6 +99,7 @@ static int start_frame(hx_ws_reader *r) {
     r->left = len;
     r->in_frame = true;
     r->head_len = 0;
+    r->control_len = 0;
     return 0;
 }
 
@@ -120,7 +123,15 @@ int hx_ws_read(hx_ws_reader *r, const char *data, size_t len, hx_ws_emit emit, v
         size_t n = len - at < r->left ? len - at : (size_t)r->left;
         r->left -= n;
         bool last = r->left == 0;
-        emit(ctx, r->flags | (last ? HX_WS_FINAL : 0), data + at, n);
+        if (r->flags & (HX_WS_CLOSE | HX_WS_PING | HX_WS_PONG)) {
+            memcpy(r->control + r->control_len, data + at, n);
+            r->control_len += n;
+            if (last) {
+                emit(ctx, r->flags | HX_WS_FINAL, r->control, r->control_len);
+            }
+        } else {
+            emit(ctx, r->flags | (last ? HX_WS_FINAL : 0), data + at, n);
+        }
         at += n;
         if (last) {
             r->in_frame = false;
