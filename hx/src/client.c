@@ -1513,9 +1513,30 @@ static const char *find_header(const char *block, size_t len, const char *name, 
     return NULL;
 }
 
+static const char *encodings(const char *block, size_t len, char *buf, size_t cap, size_t *out_len) {
+    const char *end = block + len;
+    const char *value;
+    size_t n = 0, value_len;
+    while ((value = find_header(block, (size_t)(end - block), "content-encoding", &value_len)) != NULL) {
+        if (n + value_len + 1 > cap) {
+            *out_len = 1;
+            return "?";
+        }
+        if (n > 0) {
+            buf[n++] = ',';
+        }
+        memcpy(buf + n, value, value_len);
+        n += value_len;
+        block = value;
+    }
+    *out_len = n;
+    return n > 0 ? buf : NULL;
+}
+
 static void start_decoding(conn *k, const hx_h1_event *ev) {
     size_t len = 0;
-    const char *value = find_header(ev->data, ev->len, "content-encoding", &len);
+    char buf[256];
+    const char *value = encodings(ev->data, ev->len, buf, sizeof(buf), &len);
     if (value == NULL || k->h1.status == 204 || k->h1.status == 304) {
         return;
     }
@@ -1612,7 +1633,8 @@ static void h2_headers_done(conn *k, struct hx_req *q) {
     q->headers_seen = true;
     if (q->decode && q->h2_status != 204 && q->h2_status != 304 && !q->head) {
         size_t len = 0;
-        const char *value = find_header(q->h2_head.data, q->h2_head.len, "content-encoding", &len);
+        char buf[256];
+        const char *value = encodings(q->h2_head.data, q->h2_head.len, buf, sizeof(buf), &len);
         if (value != NULL) {
             q->dec = calloc(1, sizeof(hx_decoder));
             int rc = q->dec != NULL ? hx_decoder_start(q->dec, value, len) : -2;

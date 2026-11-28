@@ -26,6 +26,11 @@ async def app(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": headers})
         await send({"type": "http.response.body", "body": GZIP_BODIES[scope["path"]]})
         return
+    if scope["path"] == "/gzip-on-two-lines":
+        headers = [(b"content-encoding", b"gzip"), (b"content-encoding", b"gzip")]
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": gzip.compress(GZIPPED)})
+        return
     received = 0
     while scope["path"] == "/count":
         message = await receive()
@@ -150,6 +155,11 @@ async def test_responses_report_their_version(h2_url, version):
 @pytest.mark.parametrize("version", ALL_VERSIONS)
 async def test_a_gzip_body_is_decoded_over_every_version(h2_url, version):
     assert (await get_with(h2_url + "gzip", version)).body == b"hello world"
+
+
+@pytest.mark.parametrize("version", ALL_VERSIONS)
+async def test_content_encodings_on_two_lines_are_both_undone(h2_url, version):
+    assert (await get_with(h2_url + "gzip-on-two-lines", version)).body == b"hello world"
 
 
 @pytest.mark.xfail(
