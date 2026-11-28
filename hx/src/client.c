@@ -1548,6 +1548,29 @@ static const char *encodings(const char *block, size_t len, char *buf, size_t ca
     return n > 0 ? buf : NULL;
 }
 
+static bool unsolicited_coding(const char *block, size_t len) {
+    const char *end = block + len;
+    const char *value;
+    size_t value_len;
+    while ((value = find_header(block, (size_t)(end - block), "transfer-encoding", &value_len)) != NULL) {
+        size_t i = 0;
+        while (i < value_len) {
+            while (i < value_len && (value[i] == ' ' || value[i] == '\t' || value[i] == ',')) {
+                i++;
+            }
+            size_t start = i;
+            while (i < value_len && value[i] != ' ' && value[i] != '\t' && value[i] != ',') {
+                i++;
+            }
+            if (i > start && !(i - start == 7 && strncasecmp(value + start, "chunked", 7) == 0)) {
+                return true;
+            }
+        }
+        block = value;
+    }
+    return false;
+}
+
 static void start_decoding(conn *k, const hx_h1_event *ev) {
     size_t len = 0;
     char buf[256];
@@ -2431,6 +2454,10 @@ static void receive(conn *k) {
                 bool reuse = k->h1.keep_alive && k->h1.status != 101 && !q->close_after && at == (size_t)n;
                 finish(q, HX_OK, 0, !reuse);
                 break;
+            }
+            if (events[i].type == HX_H1_HEADERS && unsolicited_coding(events[i].data, events[i].len)) {
+                fail(k, HX_ERR_PROTOCOL, 0);
+                return;
             }
             if (events[i].type == HX_H1_HEADERS && q->decode) {
                 start_decoding(k, &events[i]);

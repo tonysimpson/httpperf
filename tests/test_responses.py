@@ -155,6 +155,21 @@ async def test_stacked_gzip_that_expands_too_far_is_a_request_error(wire, s):
         await s.get(wire.url)
 
 
+async def test_gzip_as_a_transfer_coding_is_a_request_error(wire, s):
+    body = gzip.compress(b"hello")
+    reply(wire, b"HTTP/1.1 200 OK\nTransfer-Encoding: gzip\n", body)
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
+async def test_gzip_then_chunked_as_transfer_codings_is_a_request_error(wire, s):
+    body = gzip.compress(b"hello")
+    chunked = b"%x\r\n%s\r\n0\r\n\r\n" % (len(body), body)
+    reply(wire, b"HTTP/1.1 200 OK\nTransfer-Encoding: gzip, chunked\n", chunked)
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
 async def test_deflate_and_gzip_are_accepted(wire, s):
     reply(wire, b"HTTP/1.1 200 OK\nContent-Length: 0\n")
     await s.get(wire.url)
