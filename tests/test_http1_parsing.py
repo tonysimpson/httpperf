@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 import httpperf
@@ -17,6 +19,21 @@ async def test_a_chunk_extension_is_ignored(wire, s):
 async def test_a_chunk_extension_after_whitespace_is_ignored(wire, s):
     chunked(wire, b"2 ;a=b\r\nok\r\n0\r\n\r\n")
     assert (await s.get(wire.url)).body == b"ok"
+
+
+async def test_a_folded_header_is_joined_with_spaces(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nX-A: b\r\n c\r\nContent-Length: 2\r\n\r\nok"
+    assert re.fullmatch("b +c", (await s.get(wire.url)).headers["X-A"])
+
+
+async def test_a_header_folded_with_a_tab_is_joined_with_spaces(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nX-A: b\r\n\tc\r\nContent-Length: 2\r\n\r\nok"
+    assert re.fullmatch("b[ \t]+c", (await s.get(wire.url)).headers["X-A"])
+
+
+async def test_a_folded_header_leaves_the_body_alone(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nX-A: b\r\n c\r\nContent-Length: 5\r\n\r\no\r\n k"
+    assert (await s.get(wire.url)).body == b"o\r\n k"
 
 
 @hx_only

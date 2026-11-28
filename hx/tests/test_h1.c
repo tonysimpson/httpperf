@@ -184,6 +184,50 @@ static void test_a_second_response_on_the_connection_is_parsed(void) {
     hx_h1_free(&h);
 }
 
+static const char *FOLDED = "HTTP/1.1 200 OK\r\nX-A: b\r\n c\r\nContent-Length: 5\r\n\r\nhello";
+static const char *UNFOLDED = "200 11 HTTP/1.1 200 OK\r\nX-A: b   c\r\nContent-Length: 5\r\n\r\n";
+
+static void test_a_folded_header_is_unfolded(void) {
+    result r = parse(FOLDED, 1000, false, 8);
+    CHECK(strcmp(r.head, UNFOLDED) == 0 && r.body_len == 5 && memcmp(r.body, "hello", 5) == 0 && r.done == 2);
+}
+
+static void test_a_folded_header_split_anywhere_is_unfolded(void) {
+    for (size_t step = 1; step < strlen(FOLDED); step++) {
+        result r = parse(FOLDED, step, false, 8);
+        CHECK(strcmp(r.head, UNFOLDED) == 0 && r.body_len == 5 && r.done == 2);
+    }
+}
+
+static void test_a_fold_after_a_100_continue_is_unfolded(void) {
+    result r = parse("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nX-A: b\r\n c\r\nContent-Length: 0\r\n\r\n", 1000,
+                     false, 8);
+    CHECK(strcmp(r.head, "200 11 HTTP/1.1 200 OK\r\nX-A: b   c\r\nContent-Length: 0\r\n\r\n") == 0 && r.done == 2);
+}
+
+static void test_a_body_that_looks_folded_is_left_alone(void) {
+    result r = parse("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\no\r\n k", 1, false, 8);
+    CHECK(r.body_len == 5 && memcmp(r.body, "o\r\n k", 5) == 0);
+}
+
+static void test_a_fold_in_the_second_response_is_unfolded(void) {
+    const char *two =
+        "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\naHTTP/1.1 200 OK\r\nX-A: b\r\n c\r\nContent-Length: 1\r\n\r\nb";
+    hx_h1 h;
+    hx_h1_init(&h, false);
+    hx_h1_event events[8];
+    size_t used, first;
+    hx_h1_feed(&h, two, strlen(two), &first, events, 8);
+    hx_h1_next(&h, false);
+    int count = hx_h1_feed(&h, two + first, strlen(two) - first, &used, events, 8);
+    CHECK(count == 3 && strstr(events[0].data, "X-A: b   c\r\n") != NULL && first + used == strlen(two));
+    hx_h1_free(&h);
+}
+
+static void test_whitespace_after_the_status_line_is_an_error(void) {
+    CHECK(parse("HTTP/1.1 200 OK\r\n X-A: b\r\nContent-Length: 0\r\n\r\n", 1000, false, 8).error == HX_EPROTO);
+}
+
 static void test_garbage_is_an_error(void) { CHECK(parse("NOT HTTP\r\n\r\n", 1000, false, 8).error == HX_EPROTO); }
 
 static void test_a_response_cut_short_is_an_error(void) {
@@ -208,6 +252,12 @@ int main(void) {
     test_a_status_without_a_reason();
     test_an_http_1_0_status_line_keeps_its_version();
     test_a_second_response_on_the_connection_is_parsed();
+    test_a_folded_header_is_unfolded();
+    test_a_folded_header_split_anywhere_is_unfolded();
+    test_a_fold_after_a_100_continue_is_unfolded();
+    test_a_body_that_looks_folded_is_left_alone();
+    test_a_fold_in_the_second_response_is_unfolded();
+    test_whitespace_after_the_status_line_is_an_error();
     test_garbage_is_an_error();
     test_a_response_cut_short_is_an_error();
     printf(failures ? "%d failed\n" : "all passed\n", failures);

@@ -126,6 +126,7 @@ static int on_headers_complete(llhttp_t *p) {
     }
     h->status = p->status_code;
     h->version = p->http_major * 10 + p->http_minor;
+    h->in_head = false;
     if (push(h, HX_H1_HEADERS, h->head.data, h->head.len) == HPE_PAUSED) {
         llhttp_pause(p);
     }
@@ -140,6 +141,7 @@ static int on_message_complete(llhttp_t *p) {
         return 0;
     }
     h->keep_alive = llhttp_should_keep_alive(p);
+    h->in_head = true;
     push(h, HX_H1_DONE, NULL, 0);
     return HPE_PAUSED;
 }
@@ -161,18 +163,23 @@ void hx_h1_init(hx_h1 *h, bool head_request) {
     h->parser.data = h;
     llhttp_set_lenient_spaces_after_chunk_size(&h->parser, 1);
     h->head_request = head_request;
+    h->in_head = true;
+    h->first_line = true;
 }
 
-void hx_h1_free(hx_h1 *h) { hx_buf_free(&h->head); }
+void hx_h1_free(hx_h1 *h) {
+    hx_buf_free(&h->head);
+    hx_buf_free(&h->raw);
+}
 
 void hx_h1_next(hx_h1 *h, bool head_request) { h->head_request = head_request; }
 
-int hx_h1_feed(hx_h1 *h, const char *data, size_t len, size_t *used, hx_h1_event *events, int max) {
-    h->events = events;
-    h->count = 0;
-    h->max = max;
+static int run(hx_h1 *h, const char *data, size_t len, size_t *used) {
     llhttp_errno_t err = llhttp_execute(&h->parser, data, len);
     if (err == HPE_OK) {
+        if (llhttp_get_errno(&h->parser) == HPE_PAUSED) {
+            llhttp_resume(&h->parser);
+        }
         *used = len;
         return h->count;
     }
@@ -185,10 +192,113 @@ int hx_h1_feed(hx_h1 *h, const char *data, size_t len, size_t *used, hx_h1_event
     return HX_EPROTO;
 }
 
+enum { EOL_NONE, EOL_CR, EOL_CRLF, EOL_CRLF_CR, EOL_START_LINE };
+
+static size_t unfold(hx_h1 *h, const char *data, size_t len, bool *ended) {
+    char *out = h->raw.data + h->raw.len;
+    for (size_t i = 0; i < len; i++) {
+        char c = data[i];
+        out[i] = c;
+        int eol = h->eol;
+        h->eol = c == '\r' ? EOL_CR : EOL_NONE;
+        if (eol == EOL_CR && c == '\n') {
+            h->eol = h->first_line ? EOL_START_LINE : EOL_CRLF;
+            h->first_line = false;
+        } else if (eol == EOL_CRLF && (c == ' ' || c == '\t')) {
+            out[(ptrdiff_t)i - 1] = out[(ptrdiff_t)i - 2] = ' ';
+        } else if ((eol == EOL_CRLF || eol == EOL_START_LINE) && c == '\r') {
+            h->eol = EOL_CRLF_CR;
+        } else if (eol == EOL_CRLF_CR && c == '\n') {
+            h->eol = EOL_NONE;
+            h->first_line = true;
+            *ended = true;
+            h->raw.len += i + 1;
+            return i + 1;
+        }
+    }
+    h->raw.len += len;
+    return len;
+}
+
+static bool stopped(const hx_h1 *h) {
+    return h->count == h->max || (h->count > 0 && h->events[h->count - 1].type == HX_H1_DONE);
+}
+
+static size_t whole_head(const char *data, size_t len) {
+    const char *end = data + len;
+    for (const char *p = data; (p = memchr(p, '\n', (size_t)(end - p))) != NULL && ++p < end;) {
+        if (*p == ' ' || *p == '\t') {
+            return 0;
+        }
+        if (*p == '\r' && p + 1 < end && p[1] == '\n') {
+            return (size_t)(p + 2 - data);
+        }
+    }
+    return 0;
+}
+
+int hx_h1_feed(hx_h1 *h, const char *data, size_t len, size_t *used, hx_h1_event *events, int max) {
+    h->events = events;
+    h->count = 0;
+    h->max = max;
+    size_t at = 0;
+    while (h->in_head && at < len) {
+        size_t whole = h->carry_len == 0 && h->eol == EOL_NONE && h->first_line ? whole_head(data + at, len - at) : 0;
+        if (whole > 0) {
+            size_t fed;
+            if (run(h, data + at, whole, &fed) < 0) {
+                *used = 0;
+                return HX_EPROTO;
+            }
+            at += whole;
+            if (stopped(h)) {
+                *used = at;
+                return h->count;
+            }
+            continue;
+        }
+        if (!hx_buf_reserve(&h->raw, (size_t)h->carry_len + len - at)) {
+            *used = 0;
+            return HX_ENOMEM;
+        }
+        int carried = h->carry_len;
+        memcpy(h->raw.data, h->carry, (size_t)carried);
+        h->raw.len = (size_t)carried;
+        bool ended = false;
+        size_t taken = unfold(h, data + at, len - at, &ended);
+        int hold = ended ? 0 : h->eol == EOL_CR ? 1 : h->eol == EOL_CRLF ? 2 : 0;
+        size_t feed = h->raw.len - (size_t)hold;
+        memcpy(h->carry, h->raw.data + feed, (size_t)hold);
+        h->carry_len = hold;
+        size_t fed;
+        if (run(h, h->raw.data, feed, &fed) < 0) {
+            *used = 0;
+            return HX_EPROTO;
+        }
+        at += taken;
+        if (stopped(h)) {
+            *used = at;
+            return h->count;
+        }
+    }
+    if (at == len) {
+        *used = len;
+        return h->count;
+    }
+    size_t fed;
+    int rc = run(h, data + at, len - at, &fed);
+    *used = rc < 0 ? 0 : at + fed;
+    return rc;
+}
+
 int hx_h1_finish(hx_h1 *h, hx_h1_event *events, int max) {
     h->events = events;
     h->count = 0;
     h->max = max;
+    if (h->carry_len > 0 && llhttp_execute(&h->parser, h->carry, (size_t)h->carry_len) != HPE_OK) {
+        return HX_EPROTO;
+    }
+    h->carry_len = 0;
     llhttp_errno_t err = llhttp_finish(&h->parser);
     return err == HPE_OK || err == HPE_PAUSED ? h->count : HX_EPROTO;
 }

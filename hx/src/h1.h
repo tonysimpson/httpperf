@@ -37,6 +37,12 @@ typedef struct {
     llhttp_t parser;
     llhttp_settings_t settings;
     hx_buf head;
+    hx_buf raw;
+    char carry[2];
+    int carry_len;
+    int eol;
+    bool in_head;
+    bool first_line;
     bool line_started;
     bool head_request;
     bool keep_alive;
