@@ -483,3 +483,14 @@ async def test_a_first_address_that_never_answers_leaves_time_for_the_next(s):
     finally:
         for sock in (filler, silent, working):
             sock.close()
+
+
+async def test_a_direct_request_does_not_use_a_proxied_connection(wire, other_wire, proxy_environment):
+    async with httpperf.Engine() as engine:
+        proxy_environment.setenv("http_proxy", other_wire.url)
+        proxied = httpperf.Session(engine=engine)
+        proxy_environment.delenv("http_proxy")
+        direct = httpperf.Session(engine=engine)
+        await proxied.get(wire.url + "/a")
+        await direct.get(wire.url + "/b")
+    assert [wire.target(), other_wire.target()] == ["/b", wire.url + "/a"]
