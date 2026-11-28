@@ -1,4 +1,8 @@
+import asyncio
 import gzip
+import socket
+import threading
+import time
 import zlib
 
 import pytest
@@ -117,6 +121,62 @@ async def test_a_101_to_a_request_that_did_not_upgrade_leaves_no_broken_connecti
 async def test_a_204_with_a_content_length(wire, s):
     reply(wire, b"HTTP/1.1 204 No Content\nContent-Length: 5\n", b"stray")
     assert (await s.get(wire.url)).body == b""
+
+
+async def test_a_204_with_a_body_leaves_no_broken_connection(wire, s):
+    reply(wire, b"HTTP/1.1 204 No Content\n", b"stray")
+    await s.get(wire.url)
+    reply(wire, b"HTTP/1.1 200 OK\nContent-Length: 2\n", b"ok")
+    assert (await s.get(wire.url)).body == b"ok"
+
+
+async def test_a_304_with_a_body_leaves_no_broken_connection(wire, s):
+    reply(wire, b"HTTP/1.1 304 Not Modified\n", b"stray")
+    await s.get(wire.url)
+    reply(wire, b"HTTP/1.1 200 OK\nContent-Length: 2\n", b"ok")
+    assert (await s.get(wire.url)).body == b"ok"
+
+
+async def test_a_head_answered_with_a_body_leaves_no_broken_connection(wire, s):
+    reply(wire, b"HTTP/1.1 200 OK\nContent-Length: 5\n", b"stray")
+    await s.head(wire.url)
+    reply(wire, b"HTTP/1.1 200 OK\nContent-Length: 2\n", b"ok")
+    assert (await s.get(wire.url)).body == b"ok"
+
+
+def late_stray_body(listener):
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except OSError:
+            return
+        with connection:
+            reader = connection.makefile("rb")
+            while (line := reader.readline()) not in (b"", b"\r\n"):
+                pass
+            connection.sendall(b"HTTP/1.1 204 No Content\r\n\r\n")
+            time.sleep(0.05)
+            connection.sendall(b"stray")
+            while (line := reader.readline()) not in (b"", b"\r\n"):
+                pass
+            if line:
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            reader.close()
+
+
+@pytest.mark.xfail(
+    httpperf._httpperf.__name__ == "httpperf._httpperf",
+    reason="curl reuses a connection with stray bytes waiting on it",
+    strict=False,
+)
+async def test_a_204_with_a_body_that_comes_late_leaves_no_broken_connection(s):
+    listener = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=late_stray_body, args=(listener,), daemon=True).start()
+    url = "http://127.0.0.1:%d/" % listener.getsockname()[1]
+    await s.get(url)
+    await asyncio.sleep(0.1)
+    assert (await s.get(url)).status_code == 204
+    listener.close()
 
 
 async def test_a_connection_the_server_closed_while_idle_is_not_used(wire, s):

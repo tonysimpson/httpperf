@@ -1,6 +1,7 @@
 import asyncio
 import http.server
 import socket
+import struct
 import sys
 import threading
 import time
@@ -415,3 +416,30 @@ async def test_a_request_sent_with_connection_close_does_not_leave_its_connectio
     await s.get(wire.url, headers={"Connection": "close"})
     await s.get(wire.url)
     assert wire.connections == 2
+
+
+def reset_the_second_request(listener):
+    first, _ = listener.accept()
+    reader = first.makefile("rb")
+    while reader.readline() != b"\r\n":
+        pass
+    first.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+    while reader.readline() != b"\r\n":
+        pass
+    first.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    reader.close()
+    first.close()
+    second, _ = listener.accept()
+    with second, second.makefile("rb") as reader:
+        while reader.readline() != b"\r\n":
+            pass
+        second.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+
+async def test_a_get_reset_on_a_reused_connection_is_retried(s):
+    listener = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=reset_the_second_request, args=(listener,), daemon=True).start()
+    url = "http://127.0.0.1:%d/" % listener.getsockname()[1]
+    await s.get(url)
+    assert (await s.get(url)).body == b"ok"
+    listener.close()
