@@ -119,6 +119,7 @@ struct hx_req {
     bool done;
     bool reused;
     bool headers_seen;
+    bool ended;
     int64_t deadline;
     int64_t times[HX_T_COUNT];
     uint64_t sent;
@@ -1666,6 +1667,13 @@ static void h2_headers_done(conn *k, struct hx_req *q) {
 
 static int h2_on_frame(nghttp2_session *ng, const nghttp2_frame *frame, void *user) {
     conn *k = user;
+    if ((frame->hd.type == NGHTTP2_HEADERS || frame->hd.type == NGHTTP2_DATA) &&
+        (frame->hd.flags & NGHTTP2_FLAG_END_STREAM)) {
+        struct hx_req *q = stream_req(ng, frame->hd.stream_id);
+        if (q != NULL) {
+            q->ended = true;
+        }
+    }
     if (frame->hd.type == NGHTTP2_HEADERS && (frame->hd.flags & NGHTTP2_FLAG_END_HEADERS)) {
         struct hx_req *q = stream_req(ng, frame->hd.stream_id);
         if (q != NULL && !q->headers_seen) {
@@ -1782,7 +1790,7 @@ static int h2_on_close(nghttp2_session *ng, int32_t id, uint32_t code, void *use
         return 0;
     }
     nghttp2_session_set_stream_user_data(ng, id, NULL);
-    stream_closed(user, q, code == NGHTTP2_NO_ERROR, code == NGHTTP2_REFUSED_STREAM);
+    stream_closed(user, q, code == NGHTTP2_NO_ERROR && q->ended, code == NGHTTP2_REFUSED_STREAM);
     return 0;
 }
 

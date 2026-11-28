@@ -44,6 +44,7 @@ typedef struct h3_stream {
     bool refuse;
     bool refused;
     bool hold;
+    int cut;
 } h3_stream;
 
 struct h3_conn {
@@ -244,6 +245,14 @@ static int on_end_headers(nghttp3_conn *http, int64_t id, int fin, void *user, v
     if (strcmp(s->path, "/refuse") == 0 && (c->refusing || __atomic_exchange_n(&refuse_next, 0, __ATOMIC_SEQ_CST))) {
         c->refusing = true;
         s->refuse = true;
+    } else if (strcmp(s->path, "/cut") == 0) {
+        s->hold = true;
+        s->cut = 1;
+        nghttp3_nv status = header(":status", "200");
+        nghttp3_data_reader reader = {read_body};
+        if (nghttp3_conn_submit_response(http, id, &status, 1, &reader) != 0) {
+            return NGHTTP3_ERR_CALLBACK_FAILURE;
+        }
     } else if (strcmp(s->path, "/hang-up") == 0) {
         s->hold = true;
         nghttp3_nv status = header(":status", "200");
@@ -622,6 +631,10 @@ static void refuse_streams(h3_conn *c) {
             s->refused = true;
             ngtcp2_conn_shutdown_stream(c->quic, 0, s->id, NGHTTP3_H3_REQUEST_REJECTED);
         }
+        if (s->cut == 2) {
+            s->cut = 3;
+            ngtcp2_conn_shutdown_stream(c->quic, 0, s->id, NGHTTP3_H3_NO_ERROR);
+        }
     }
 }
 
@@ -657,6 +670,9 @@ static void service(h3_conn *c, ngtcp2_tstamp ts) {
     }
     if (rv == 0) {
         rv = write_packets(c, ts);
+        for (h3_stream *s = c->streams; s != NULL; s = s->next) {
+            s->cut += s->cut == 1;
+        }
     }
     if (rv != 0) {
         fail(c, rv, ts);

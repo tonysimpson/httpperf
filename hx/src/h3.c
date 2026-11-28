@@ -53,6 +53,7 @@ typedef struct h3s {
     size_t out_off;
     uint64_t acked;
     bool end;
+    bool ended;
     bool waiting;
     struct h3s *prev, *next;
 } h3s;
@@ -145,6 +146,9 @@ static int on_stream_close(nghttp3_conn *conn, int64_t id, uint64_t code, void *
     hx_h3 *h = s->h;
     void *mine = s->user;
     s->user = NULL;
+    if (code == NGHTTP3_H3_NO_ERROR && !s->ended) {
+        code = NGHTTP3_H3_REQUEST_INCOMPLETE;
+    }
     if (mine != NULL) {
         h->handler->closed(h->user, mine, code);
     }
@@ -199,6 +203,13 @@ static int on_reset(nghttp3_conn *conn, int64_t id, uint64_t code, void *user, v
     return rv != 0 && rv != NGTCP2_ERR_STREAM_NOT_FOUND ? NGHTTP3_ERR_CALLBACK_FAILURE : 0;
 }
 
+static int on_end_stream(nghttp3_conn *conn, int64_t id, void *user, void *stream) {
+    if (stream != NULL) {
+        ((h3s *)stream)->ended = true;
+    }
+    return 0;
+}
+
 static int on_shutdown(nghttp3_conn *conn, int64_t id, void *user) {
     ((hx_h3 *)user)->goaway = true;
     return 0;
@@ -213,6 +224,7 @@ static const nghttp3_callbacks h3_callbacks = {
     .end_headers = on_headers_done,
     .stop_sending = on_stop_sending,
     .reset_stream = on_reset,
+    .end_stream = on_end_stream,
     .shutdown = on_shutdown,
 };
 
