@@ -66,6 +66,7 @@ struct h3_conn {
     ngtcp2_tstamp close_deadline;
     bool refusing;
     bool hang_up;
+    bool quietly;
     bool dead;
     h3_stream *streams;
 };
@@ -89,6 +90,7 @@ static struct {
 
 static int connections;
 static int refuse_next;
+static int close_next;
 static char big_body[100000];
 static char huge_body[2 << 20];
 
@@ -189,7 +191,7 @@ static nghttp3_nv header(const char *name, const char *value) {
 static int respond(h3_stream *s) {
     const char *status = "200";
     if (strcmp(s->path, "/") == 0 || strcmp(s->path, "/slow") == 0 || strcmp(s->path, "/refuse") == 0 ||
-        strcmp(s->path, "/stop") == 0) {
+        strcmp(s->path, "/stop") == 0 || strcmp(s->path, "/close") == 0) {
         s->body = "ok";
     } else if (strcmp(s->path, "/big") == 0) {
         s->body = big_body;
@@ -273,6 +275,10 @@ static int on_end_headers(nghttp3_conn *http, int64_t id, int fin, void *user, v
         if (nghttp3_conn_submit_response(http, id, &status, 1, &reader) != 0) {
             return NGHTTP3_ERR_CALLBACK_FAILURE;
         }
+    } else if (strcmp(s->path, "/close") == 0 && __atomic_exchange_n(&close_next, 0, __ATOMIC_SEQ_CST)) {
+        s->hold = true;
+        c->hang_up = true;
+        c->quietly = true;
     } else if (strcmp(s->path, "/hang-up") == 0) {
         s->hold = true;
         nghttp3_nv status = header(":status", "200");
@@ -704,7 +710,8 @@ static void service(h3_conn *c, ngtcp2_tstamp ts) {
         return;
     }
     if (c->hang_up) {
-        ngtcp2_ccerr_set_application_error(&c->error, NGHTTP3_H3_INTERNAL_ERROR, NULL, 0);
+        ngtcp2_ccerr_set_application_error(&c->error, c->quietly ? NGHTTP3_H3_NO_ERROR : NGHTTP3_H3_INTERNAL_ERROR,
+                                           NULL, 0);
         start_closing(c, ts);
     }
 }
@@ -860,6 +867,8 @@ int h3_server_start(const char *cert, const char *key) {
 int h3_server_connections(void) { return __atomic_load_n(&connections, __ATOMIC_SEQ_CST); }
 
 void h3_server_refuse_next_connection(void) { __atomic_store_n(&refuse_next, 1, __ATOMIC_SEQ_CST); }
+
+void h3_server_close_on_next_request(void) { __atomic_store_n(&close_next, 1, __ATOMIC_SEQ_CST); }
 
 void h3_server_stop(void) {
     if (srv.wake[1] >= 0) {

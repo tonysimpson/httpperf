@@ -4,6 +4,7 @@
 int h3_server_start(const char *cert, const char *key);
 int h3_server_connections(void);
 void h3_server_refuse_next_connection(void);
+void h3_server_close_on_next_request(void);
 void h3_server_stop(void);
 
 #endif

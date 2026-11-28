@@ -353,6 +353,15 @@ static void test_a_head_over_the_limit_is_an_error(void) {
     finish_client(c);
 }
 
+static void test_a_request_on_a_reused_connection_closed_with_no_error_is_retried(void) {
+    hx_client *c = client(0);
+    fetch(c, get("/"));
+    h3_server_close_on_next_request();
+    outcome o = fetch(c, get("/close"));
+    CHECK(o.done == 1 && o.last.error == HX_OK && o.status == 200);
+    finish_client(c);
+}
+
 static void test_a_server_hanging_up_fails_the_request(void) {
     hx_client *c = client(0);
     outcome o = fetch(c, get("/hang-up"));
@@ -465,6 +474,7 @@ int main(void) {
     test_a_post_with_a_fixed_body_sends_it();
     test_a_server_hanging_up_fails_the_request();
     test_a_head_over_the_limit_is_an_error();
+    test_a_request_on_a_reused_connection_closed_with_no_error_is_retried();
     test_an_untrusted_certificate_fails_verification();
     test_nothing_listening_fails_the_request();
     test_a_server_that_never_answers_times_out_connecting();

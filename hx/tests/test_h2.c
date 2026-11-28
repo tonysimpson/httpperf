@@ -37,6 +37,7 @@ static int server_connections;
 static int serving;
 static __thread int32_t hang_up;
 static int refuse_next_connection;
+static int die_next;
 static __thread bool refusing;
 
 typedef struct {
@@ -81,6 +82,11 @@ static int on_frame(nghttp2_session *ng, const nghttp2_frame *frame, void *user)
         (refusing || __atomic_exchange_n(&refuse_next_connection, 0, __ATOMIC_SEQ_CST))) {
         refusing = true;
         nghttp2_submit_rst_stream(ng, NGHTTP2_FLAG_NONE, frame->hd.stream_id, NGHTTP2_REFUSED_STREAM);
+        return 0;
+    }
+    if (s != NULL && frame->hd.type == NGHTTP2_HEADERS && strcmp(s->path, "/die") == 0 &&
+        __atomic_exchange_n(&die_next, 0, __ATOMIC_SEQ_CST)) {
+        hang_up = frame->hd.stream_id;
         return 0;
     }
     if (s != NULL && frame->hd.type == NGHTTP2_HEADERS && strcmp(s->path, "/hang-up") == 0) {
@@ -554,6 +560,15 @@ static void test_the_connection_is_used_again_after_an_early_reply(void) {
     finish_client(c);
 }
 
+static void test_a_request_on_a_reused_connection_that_dies_is_retried(void) {
+    hx_client *c = client(0);
+    fetch(c, get("/"));
+    __atomic_store_n(&die_next, 1, __ATOMIC_SEQ_CST);
+    outcome o = fetch(c, get("/die"));
+    CHECK(o.done == 1 && o.last.error == HX_OK && o.status == 200);
+    finish_client(c);
+}
+
 static void test_a_head_over_the_limit_is_an_error(void) {
     hx_client *c = client(0);
     outcome o = fetch(c, get("/many-headers"));
@@ -606,6 +621,7 @@ int main(void) {
     test_a_reply_before_the_upload_ends_is_delivered();
     test_the_connection_is_used_again_after_an_early_reply();
     test_a_head_over_the_limit_is_an_error();
+    test_a_request_on_a_reused_connection_that_dies_is_retried();
     test_cancelled_paused_streams_give_back_the_connection_window();
     test_a_reset_with_no_error_before_the_end_is_an_error();
     int64_t end = clock_ns(NULL) + 3000000000;

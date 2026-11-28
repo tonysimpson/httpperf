@@ -233,6 +233,7 @@ static void req_free(struct hx_req *q) {
 }
 
 static void connect_new(hx_client *c, struct hx_req *q);
+static void place(hx_client *c, struct hx_req *q, const conn *avoid);
 static void process_dirty(hx_client *c);
 
 static bool multiplexed(const conn *k) { return k->http != HX_HTTP1; }
@@ -287,6 +288,16 @@ static void h2_detach(conn *k, struct hx_req *q) {
     k->idle_timeout = q->idle_timeout;
     q->conn = NULL;
     mark_dirty(k);
+}
+
+static void requeue(conn *k, struct hx_req *q) {
+    h2_detach(k, q);
+    q->held_off = 0;
+    q->deferred = false;
+    q->retried = true;
+    q->reused = false;
+    q->stream_id = -1;
+    place(k->client, q, k);
 }
 
 static const char *target_host(const struct hx_req *q) { return q->proxy_host[0] ? q->proxy_host : q->host; }
@@ -540,6 +551,11 @@ static void fail(conn *k, hx_error error, int sys_errno) {
     while (k->stream_list != NULL) {
         struct hx_req *q = k->stream_list;
         q->stream_closed = true;
+        if (q->reused && !q->retried && !q->headers_seen && q->received == 0 && !(q->upload && q->held_dropped) &&
+            (error == HX_ERR_RECEIVE || error == HX_ERR_SEND)) {
+            requeue(k, q);
+            continue;
+        }
         if (q->detail == NULL) {
             q->detail = k->tls_detail;
         }
@@ -996,7 +1012,6 @@ static conn *find_h2(hx_client *c, const char *key, const conn *avoid, bool *pen
 }
 
 static void start(hx_client *c, const hx_request *r, struct hx_req *q);
-static void place(hx_client *c, struct hx_req *q, const conn *avoid);
 
 static bool list_space(char c) { return c == ' ' || c == '\t' || c == ','; }
 
@@ -1836,13 +1851,7 @@ static void stream_closed(conn *k, struct hx_req *q, bool clean, bool refused) {
         error = HX_ERR_DECODE;
     }
     if (refused && !q->headers_seen && !q->retried && !(q->upload && q->held_dropped)) {
-        h2_detach(k, q);
-        q->held_off = 0;
-        q->deferred = false;
-        q->retried = true;
-        q->reused = false;
-        q->stream_id = -1;
-        place(k->client, q, k);
+        requeue(k, q);
         return;
     }
     finish(q, error, 0, false);
