@@ -334,6 +334,15 @@ static void test_an_untrusted_server_fails_verification(void) {
     finish_client(c);
 }
 
+static void test_a_host_with_a_trailing_dot_passes_verification(void) {
+    hx_client *c = client(0);
+    hx_request r = get("/");
+    r.host = "localhost.";
+    outcome o = fetch(c, r);
+    CHECK(o.last.error == HX_OK && o.status == 200);
+    finish_client(c);
+}
+
 static void test_an_untrusted_server_is_fine_without_verification(void) {
     hx_client *c = client(0);
     hx_request r = get("/");
@@ -487,6 +496,7 @@ int main(void) {
     start_proxy();
     test_a_request_to_a_trusted_server_succeeds();
     test_the_handshake_is_timed_after_the_connect();
+    test_a_host_with_a_trailing_dot_passes_verification();
     test_an_untrusted_server_fails_verification();
     test_an_untrusted_server_is_fine_without_verification();
     test_ca_certificates_can_be_given_as_pem();

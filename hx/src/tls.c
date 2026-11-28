@@ -154,6 +154,13 @@ static SSL *new_ssl(SSL_CTX *ctx, const hx_tls_ctx *x, const char *host) {
     if (ssl == NULL) {
         return NULL;
     }
+    char name[256];
+    size_t len = strlen(host);
+    if (len > 1 && len < sizeof(name) && host[len - 1] == '.') {
+        memcpy(name, host, len - 1);
+        name[len - 1] = '\0';
+        host = name;
+    }
     bool ip = is_ip(host);
     if (!ip) {
         SSL_set_tlsext_host_name(ssl, host);
