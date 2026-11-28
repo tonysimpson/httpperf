@@ -1,0 +1,54 @@
+import pytest
+
+import httpperf
+
+hx_only = pytest.mark.skipif(httpperf._httpperf.__name__ == "httpperf._httpperf", reason="curl accepts it")
+
+
+def chunked(wire, body):
+    wire.reply = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + body
+
+
+async def test_a_chunk_extension_is_ignored(wire, s):
+    chunked(wire, b"2;a=b\r\nok\r\n0\r\n\r\n")
+    assert (await s.get(wire.url)).body == b"ok"
+
+
+async def test_a_chunk_extension_after_whitespace_is_ignored(wire, s):
+    chunked(wire, b"2 ;a=b\r\nok\r\n0\r\n\r\n")
+    assert (await s.get(wire.url)).body == b"ok"
+
+
+@hx_only
+async def test_content_length_with_chunked_is_rejected(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n"
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
+@hx_only
+async def test_bare_lf_line_endings_are_rejected(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\nContent-Length: 2\n\nok"
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
+@hx_only
+async def test_two_content_lengths_are_rejected(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok"
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
+@hx_only
+async def test_a_space_before_a_colon_is_rejected(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nX-A : b\r\nContent-Length: 2\r\n\r\nok"
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
+@hx_only
+async def test_whitespace_after_the_status_line_is_rejected(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\n X-A: b\r\nContent-Length: 2\r\n\r\nok"
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)

@@ -159,6 +159,7 @@ void hx_h1_init(hx_h1 *h, bool head_request) {
     h->settings.on_message_complete = on_message_complete;
     llhttp_init(&h->parser, HTTP_RESPONSE, &h->settings);
     h->parser.data = h;
+    llhttp_set_lenient_spaces_after_chunk_size(&h->parser, 1);
     h->head_request = head_request;
 }
 
