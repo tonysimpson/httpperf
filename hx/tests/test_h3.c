@@ -404,7 +404,7 @@ static void test_cancelled_paused_streams_give_back_the_connection_window(void) 
         outcome o = {0};
         hx_req *q = hx_request_start(c, &r, &o);
         hx_request_pause(q, true);
-        for (int64_t end = clock_ns(NULL) + 2000000000; o.body_total < (1 << 20) && clock_ns(NULL) < end;) {
+        for (int64_t end = clock_ns(NULL) + 2000000000; o.body_total < (1 << 20) - 4096 && clock_ns(NULL) < end;) {
             run(c, 1, 10);
         }
         hx_request_cancel(q);
