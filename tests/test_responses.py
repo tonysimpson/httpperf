@@ -174,7 +174,7 @@ async def test_a_204_with_a_body_that_comes_late_leaves_no_broken_connection(s):
     threading.Thread(target=late_stray_body, args=(listener,), daemon=True).start()
     url = "http://127.0.0.1:%d/" % listener.getsockname()[1]
     await s.get(url)
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.5)
     assert (await s.get(url)).status_code == 204
     listener.close()
 
