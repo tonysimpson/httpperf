@@ -194,12 +194,12 @@ static int on_headers_done(nghttp3_conn *conn, int64_t id, int fin, void *user, 
 }
 
 static int on_stop_sending(nghttp3_conn *conn, int64_t id, uint64_t code, void *user, void *stream) {
-    int rv = ngtcp2_conn_shutdown_stream_write(((hx_h3 *)user)->conn, 0, id, code);
+    int rv = ngtcp2_conn_shutdown_stream_read(((hx_h3 *)user)->conn, 0, id, code);
     return rv != 0 && rv != NGTCP2_ERR_STREAM_NOT_FOUND ? NGHTTP3_ERR_CALLBACK_FAILURE : 0;
 }
 
 static int on_reset(nghttp3_conn *conn, int64_t id, uint64_t code, void *user, void *stream) {
-    int rv = ngtcp2_conn_shutdown_stream_read(((hx_h3 *)user)->conn, 0, id, code);
+    int rv = ngtcp2_conn_shutdown_stream_write(((hx_h3 *)user)->conn, 0, id, code);
     return rv != 0 && rv != NGTCP2_ERR_STREAM_NOT_FOUND ? NGHTTP3_ERR_CALLBACK_FAILURE : 0;
 }
 
