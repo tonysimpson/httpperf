@@ -93,10 +93,14 @@ static int on_frame(nghttp2_session *ng, const nghttp2_frame *frame, void *user)
         return 0;
     }
     static char big[100000];
+    static char huge[2 << 20];
     memset(big, 'x', sizeof(big));
     if (strcmp(s->path, "/big") == 0) {
         s->body = big;
         s->len = sizeof(big);
+    } else if (strcmp(s->path, "/huge") == 0) {
+        s->body = huge;
+        s->len = sizeof(huge);
     } else if (strcmp(s->path, "/count") == 0) {
         s->len = (size_t)snprintf(s->text, sizeof(s->text), "%zu", s->received);
         s->body = s->text;
@@ -493,6 +497,24 @@ static void test_a_server_hanging_up_mid_upload_fails_the_request(void) {
     finish_client(c);
 }
 
+static void test_cancelled_paused_streams_give_back_the_connection_window(void) {
+    hx_client *c = client(0);
+    hx_request r = get("/huge");
+    for (int i = 0; i < 70; i++) {
+        outcome o = {0};
+        hx_req *q = hx_request_start(c, &r, &o);
+        hx_request_pause(q, true);
+        for (int64_t end = clock_ns(NULL) + 2000000000; o.body_total < (1 << 20) && clock_ns(NULL) < end;) {
+            run(c, 1, 10);
+        }
+        hx_request_cancel(q);
+        run(c, 1, 100);
+    }
+    outcome last = fetch(c, r);
+    CHECK(last.done == 1 && last.last.error == HX_OK && last.body_total == 2 << 20);
+    finish_client(c);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     start_server();
@@ -510,6 +532,7 @@ int main(void) {
     test_an_upload_asks_for_each_piece();
     test_an_upload_shares_the_connection_with_other_requests();
     test_a_server_hanging_up_mid_upload_fails_the_request();
+    test_cancelled_paused_streams_give_back_the_connection_window();
     int64_t end = clock_ns(NULL) + 3000000000;
     while (__atomic_load_n(&serving, __ATOMIC_SEQ_CST) > 0 && clock_ns(NULL) < end) {
         usleep(1000);

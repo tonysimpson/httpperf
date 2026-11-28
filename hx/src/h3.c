@@ -641,6 +641,8 @@ int hx_h3_send(hx_h3 *h, int64_t id, const char *data, size_t len, bool end) {
 
 void hx_h3_consume(hx_h3 *h, int64_t id, size_t n) { extend(h, id, n); }
 
+void hx_h3_consume_connection(hx_h3 *h, size_t n) { ngtcp2_conn_extend_max_offset(h->conn, n); }
+
 void hx_h3_reset(hx_h3 *h, int64_t id) { ngtcp2_conn_shutdown_stream(h->conn, 0, id, NGHTTP3_H3_INTERNAL_ERROR); }
 
 void hx_h3_cancel(hx_h3 *h, int64_t id) {
@@ -704,6 +706,7 @@ bool hx_h3_can_open(const hx_h3 *h) { return false; }
 int64_t hx_h3_open(hx_h3 *h, const nghttp2_nv *nva, size_t n, bool body, void *stream) { return -1; }
 int hx_h3_send(hx_h3 *h, int64_t id, const char *data, size_t len, bool end) { return -1; }
 void hx_h3_consume(hx_h3 *h, int64_t id, size_t n) {}
+void hx_h3_consume_connection(hx_h3 *h, size_t n) {}
 void hx_h3_reset(hx_h3 *h, int64_t id) {}
 void hx_h3_cancel(hx_h3 *h, int64_t id) {}
 SSL *hx_h3_ssl(const hx_h3 *h) { return NULL; }

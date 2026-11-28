@@ -87,6 +87,7 @@ static struct {
 static int connections;
 static int refuse_next;
 static char big_body[100000];
+static char huge_body[2 << 20];
 
 static ngtcp2_tstamp now(void) {
     struct timespec ts;
@@ -189,6 +190,9 @@ static int respond(h3_stream *s) {
     } else if (strcmp(s->path, "/big") == 0) {
         s->body = big_body;
         s->len = sizeof(big_body);
+    } else if (strcmp(s->path, "/huge") == 0) {
+        s->body = huge_body;
+        s->len = sizeof(huge_body);
     } else if (strcmp(s->path, "/count") == 0) {
         snprintf(s->text, sizeof(s->text), "%zu", s->received);
         s->body = s->text;

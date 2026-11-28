@@ -397,6 +397,24 @@ static void test_nothing_listening_fails_the_request(void) {
     finish_client(c);
 }
 
+static void test_cancelled_paused_streams_give_back_the_connection_window(void) {
+    hx_client *c = client(0);
+    hx_request r = get("/huge");
+    for (int i = 0; i < 70; i++) {
+        outcome o = {0};
+        hx_req *q = hx_request_start(c, &r, &o);
+        hx_request_pause(q, true);
+        for (int64_t end = clock_ns(NULL) + 2000000000; o.body_total < (1 << 20) && clock_ns(NULL) < end;) {
+            run(c, 1, 10);
+        }
+        hx_request_cancel(q);
+        run(c, 1, 100);
+    }
+    outcome last = fetch(c, r);
+    CHECK(last.done == 1 && last.last.error == HX_OK && last.body_total == 2 << 20);
+    finish_client(c);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     port = h3_server_start(CERT, KEY);
@@ -428,6 +446,7 @@ int main(void) {
     test_nothing_listening_fails_the_request();
     test_a_server_that_never_answers_times_out_connecting();
     test_a_slow_response_times_out_after_connecting();
+    test_cancelled_paused_streams_give_back_the_connection_window();
     h3_server_stop();
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

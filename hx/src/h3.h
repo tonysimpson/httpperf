@@ -45,6 +45,7 @@ bool hx_h3_can_open(const hx_h3 *h);
 int64_t hx_h3_open(hx_h3 *h, const nghttp2_nv *nva, size_t n, bool body, void *stream);
 int hx_h3_send(hx_h3 *h, int64_t id, const char *data, size_t len, bool end);
 void hx_h3_consume(hx_h3 *h, int64_t id, size_t n);
+void hx_h3_consume_connection(hx_h3 *h, size_t n);
 void hx_h3_reset(hx_h3 *h, int64_t id);
 void hx_h3_cancel(hx_h3 *h, int64_t id);
 SSL *hx_h3_ssl(const hx_h3 *h);

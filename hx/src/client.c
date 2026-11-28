@@ -258,6 +258,12 @@ static void unwait(struct hx_req *q) {
 }
 
 static void h2_detach(conn *k, struct hx_req *q) {
+    if (q->unconsumed > 0 && k->http == HX_HTTP3) {
+        hx_h3_consume_connection(k->quic, q->unconsumed);
+    } else if (q->unconsumed > 0 && k->ng != NULL) {
+        nghttp2_session_consume_connection(k->ng, q->unconsumed);
+    }
+    q->unconsumed = 0;
     if (k->http == HX_HTTP3 && !q->stream_closed && q->stream_id >= 0) {
         hx_h3_cancel(k->quic, q->stream_id);
         q->stream_closed = true;
