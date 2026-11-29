@@ -46,7 +46,7 @@ void hx_jar_free(hx_jar *j) {
 
 size_t hx_jar_count(const hx_jar *j) { return j->len; }
 
-static char *dup(const char *s, size_t len) {
+static char *copy(const char *s, size_t len) {
     char *d = malloc(len + 1);
     if (d != NULL) {
         memcpy(d, s, len);
@@ -157,7 +157,7 @@ static char *default_path(const char *path) {
             end = p;
         }
     }
-    return path[0] != '/' || end == path ? dup("/", 1) : dup(path, (size_t)(end - path));
+    return path[0] != '/' || end == path ? copy("/", 1) : copy(path, (size_t)(end - path));
 }
 
 static bool attr_is(const char *name, size_t len, const char *want) {
@@ -247,10 +247,10 @@ bool hx_jar_set_cookie(hx_jar *j, const char *value, size_t len, const char *hos
         (!c.secure || have_domain || cpath == NULL || cpath_len != 1)) {
         return false;
     }
-    c.name = dup(name, name_len);
-    c.value = dup(val, val_len);
-    c.domain = have_domain ? dup(domain, domain_len) : dup(host, strlen(host));
-    c.path = cpath != NULL ? dup(cpath, cpath_len) : default_path(path);
+    c.name = copy(name, name_len);
+    c.value = copy(val, val_len);
+    c.domain = have_domain ? copy(domain, domain_len) : copy(host, strlen(host));
+    c.path = cpath != NULL ? copy(cpath, cpath_len) : default_path(path);
     if (c.name == NULL || c.value == NULL || c.domain == NULL || c.path == NULL) {
         cookie_free(&c);
         return false;
@@ -314,10 +314,10 @@ bool hx_jar_add_line(hx_jar *j, const char *line, int64_t now) {
     if (end == number || *end != '\0') {
         return false;
     }
-    c.domain = dup(f[0], n[0]);
-    c.path = dup(f[2], n[2]);
-    c.name = dup(f[5], n[5]);
-    c.value = dup(f[6], n[6]);
+    c.domain = copy(f[0], n[0]);
+    c.path = copy(f[2], n[2]);
+    c.name = copy(f[5], n[5]);
+    c.value = copy(f[6], n[6]);
     if (c.name == NULL || c.value == NULL || c.domain == NULL || c.path == NULL) {
         cookie_free(&c);
         return false;

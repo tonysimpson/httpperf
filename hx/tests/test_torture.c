@@ -23,16 +23,32 @@
 #undef calloc
 #undef realloc
 #undef strdup
+#undef socket
+#undef connect
+#undef setsockopt
+#undef getsockopt
+#undef getsockname
+#undef getpeername
+#undef send
+#undef recv
+#undef read
+#undef pipe
+#undef poll
+#undef getaddrinfo
+#undef getrandom
 
-static atomic_long allocations;
+enum fault_class { ALLOCATION, SYSTEM_CALL };
+
+static atomic_int testing;
+static atomic_long calls;
 static atomic_long fail_at;
 static atomic_bool failed;
 
-static bool fail_now(const char *file) {
-    if (strstr(file, "/src/") == NULL) {
+static bool fail_now(enum fault_class class, const char *file) {
+    if ((int)class != atomic_load(&testing) || strstr(file, "/src/") == NULL) {
         return false;
     }
-    long n = atomic_fetch_add(&allocations, 1) + 1;
+    long n = atomic_fetch_add(&calls, 1) + 1;
     if (n != atomic_load(&fail_at)) {
         return false;
     }
@@ -40,13 +56,95 @@ static bool fail_now(const char *file) {
     return true;
 }
 
-void *hx_torture_malloc(size_t n, const char *file) { return fail_now(file) ? NULL : malloc(n); }
+static const char *failed_call;
 
-void *hx_torture_calloc(size_t n, size_t size, const char *file) { return fail_now(file) ? NULL : calloc(n, size); }
+static bool fail_call(const char *name, const char *file, int error) {
+    if (!fail_now(SYSTEM_CALL, file)) {
+        return false;
+    }
+    failed_call = name;
+    errno = error;
+    return true;
+}
 
-void *hx_torture_realloc(void *p, size_t n, const char *file) { return fail_now(file) ? NULL : realloc(p, n); }
+void *hx_torture_malloc(size_t n, const char *file) { return fail_now(ALLOCATION, file) ? NULL : malloc(n); }
 
-char *hx_torture_strdup(const char *s, const char *file) { return fail_now(file) ? NULL : strdup(s); }
+void *hx_torture_calloc(size_t n, size_t size, const char *file) {
+    return fail_now(ALLOCATION, file) ? NULL : calloc(n, size);
+}
+
+void *hx_torture_realloc(void *p, size_t n, const char *file) {
+    return fail_now(ALLOCATION, file) ? NULL : realloc(p, n);
+}
+
+char *hx_torture_strdup(const char *s, const char *file) { return fail_now(ALLOCATION, file) ? NULL : strdup(s); }
+
+int hx_torture_socket(int domain, int type, int protocol, const char *file) {
+    return fail_call("socket", file, EMFILE) ? -1 : socket(domain, type, protocol);
+}
+
+int hx_torture_connect(int fd, const struct sockaddr *sa, socklen_t len, const char *file) {
+    return fail_call("connect", file, ENETUNREACH) ? -1 : connect(fd, sa, len);
+}
+
+int hx_torture_setsockopt(int fd, int level, int name, const void *value, socklen_t len, const char *file) {
+    return fail_call("setsockopt", file, ENOPROTOOPT) ? -1 : setsockopt(fd, level, name, value, len);
+}
+
+int hx_torture_getsockopt(int fd, int level, int name, void *value, socklen_t *len, const char *file) {
+    return fail_call("getsockopt", file, ENOBUFS) ? -1 : getsockopt(fd, level, name, value, len);
+}
+
+int hx_torture_getsockname(int fd, struct sockaddr *sa, socklen_t *len, const char *file) {
+    return fail_call("getsockname", file, ENOBUFS) ? -1 : getsockname(fd, sa, len);
+}
+
+int hx_torture_getpeername(int fd, struct sockaddr *sa, socklen_t *len, const char *file) {
+    return fail_call("getpeername", file, ENOTCONN) ? -1 : getpeername(fd, sa, len);
+}
+
+static bool reset(const char *name, int fd, const char *file) {
+    if (!fail_call(name, file, ECONNRESET)) {
+        return false;
+    }
+    int type = 0;
+    socklen_t len = sizeof(type);
+    getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len);
+    if (type == SOCK_DGRAM) {
+        errno = ECONNREFUSED;
+    } else {
+        shutdown(fd, SHUT_RDWR);
+        errno = ECONNRESET;
+    }
+    return true;
+}
+
+ssize_t hx_torture_send(int fd, const void *buf, size_t len, int flags, const char *file) {
+    return reset("send", fd, file) ? -1 : send(fd, buf, len, flags);
+}
+
+ssize_t hx_torture_recv(int fd, void *buf, size_t len, int flags, const char *file) {
+    return reset("recv", fd, file) ? -1 : recv(fd, buf, len, flags);
+}
+
+ssize_t hx_torture_read(int fd, void *buf, size_t len, const char *file) {
+    return fail_call("read", file, EAGAIN) ? -1 : read(fd, buf, len);
+}
+
+int hx_torture_pipe(int fds[2], const char *file) { return fail_call("pipe", file, EMFILE) ? -1 : pipe(fds); }
+
+int hx_torture_poll(struct pollfd *fds, nfds_t n, int timeout, const char *file) {
+    return fail_call("poll", file, ENOMEM) ? -1 : poll(fds, n, timeout);
+}
+
+int hx_torture_getaddrinfo(const char *host, const char *port, const struct addrinfo *hints, struct addrinfo **res,
+                           const char *file) {
+    return fail_call("getaddrinfo", file, 0) ? EAI_AGAIN : getaddrinfo(host, port, hints, res);
+}
+
+ssize_t hx_torture_getrandom(void *buf, size_t len, unsigned flags, const char *file) {
+    return fail_call("getrandom", file, EAGAIN) ? -1 : getrandom(buf, len, flags);
+}
 
 const char *__lsan_default_suppressions(void) { return "leak:serve_tls\nleak:h3_server.c\n"; }
 
@@ -466,7 +564,7 @@ static bool settled(const outcome *o, int n, const char *body, int version) {
             return false;
         }
         if (clean && o[i].error != HX_OK) {
-            problem = "a request failed without an allocation failing";
+            problem = "a request failed with nothing failing";
             return false;
         }
     }
@@ -696,9 +794,12 @@ static bool an_h3_cancel(void) {
 }
 #endif
 
-static void torture(const char *name, bool (*scenario)(void)) {
+static const char *class_names[] = {"allocation", "system call"};
+
+static void torture_class(const char *name, bool (*scenario)(void), enum fault_class class) {
+    atomic_store(&testing, class);
     atomic_store(&fail_at, 0);
-    atomic_store(&allocations, 0);
+    atomic_store(&calls, 0);
     atomic_store(&failed, false);
     problem = NULL;
     if (!scenario()) {
@@ -706,23 +807,29 @@ static void torture(const char *name, bool (*scenario)(void)) {
         failures++;
         return;
     }
-    long total = atomic_load(&allocations);
+    long total = atomic_load(&calls);
     for (long n = 1; n <= total; n++) {
-        atomic_store(&allocations, 0);
+        atomic_store(&calls, 0);
         atomic_store(&fail_at, n);
         atomic_store(&failed, false);
         problem = NULL;
         if (!scenario()) {
-            printf("FAILED %s, allocation %ld of %ld failing: %s\n", name, n, total, problem ? problem : "?");
+            printf("FAILED %s, %s %ld of %ld (%s) failing: %s\n", name, class_names[class], n, total,
+                   class == SYSTEM_CALL ? failed_call : "malloc", problem ? problem : "?");
             failures++;
         }
         if (__lsan_do_recoverable_leak_check()) {
-            printf("FAILED %s, allocation %ld of %ld failing: a leak\n", name, n, total);
+            printf("FAILED %s, %s %ld of %ld failing: a leak\n", name, class_names[class], n, total);
             failures++;
         }
     }
     atomic_store(&fail_at, 0);
-    printf("%s: %ld allocations, each failed in turn\n", name, total);
+    printf("%s: %ld %ss, each failed in turn\n", name, total, class_names[class]);
+}
+
+static void torture(const char *name, bool (*scenario)(void)) {
+    torture_class(name, scenario, ALLOCATION);
+    torture_class(name, scenario, SYSTEM_CALL);
 }
 
 int main(void) {
