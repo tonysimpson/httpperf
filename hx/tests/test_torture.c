@@ -37,7 +37,7 @@
 #undef getaddrinfo
 #undef getrandom
 
-enum fault_class { ALLOCATION, SYSTEM_CALL, TLS_CALL };
+enum fault_class { ALLOCATION, SYSTEM_CALL, TLS_CALL, LIBRARY_CALL };
 
 static atomic_int testing;
 static atomic_long calls;
@@ -69,6 +69,14 @@ static bool fail_call(const char *name, const char *file, int error) {
 
 int hx_torture_tls_fails(const char *name, const char *file) {
     if (!fail_now(TLS_CALL, file)) {
+        return 0;
+    }
+    failed_call = name;
+    return 1;
+}
+
+int hx_torture_library_fails(const char *name, const char *file) {
+    if (!fail_now(LIBRARY_CALL, file)) {
         return 0;
     }
     failed_call = name;
@@ -808,7 +816,7 @@ static bool an_h3_cancel(void) {
 }
 #endif
 
-static const char *class_names[] = {"allocation", "system call", "TLS call"};
+static const char *class_names[] = {"allocation", "system call", "TLS call", "library call"};
 
 static void torture_class(const char *name, bool (*scenario)(void), enum fault_class class) {
     atomic_store(&testing, class);
@@ -845,6 +853,7 @@ static void torture(const char *name, bool (*scenario)(void)) {
     torture_class(name, scenario, ALLOCATION);
     torture_class(name, scenario, SYSTEM_CALL);
     torture_class(name, scenario, TLS_CALL);
+    torture_class(name, scenario, LIBRARY_CALL);
 }
 
 int main(void) {

@@ -11,6 +11,123 @@
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <zlib.h>
+
+#include "../src/ng.h"
+
+#ifdef HX_H3
+#include <nghttp3/nghttp3.h>
+#include <ngtcp2/ngtcp2.h>
+#include <ngtcp2/ngtcp2_crypto.h>
+#ifdef HX_H3_OSSL
+#include <ngtcp2/ngtcp2_crypto_ossl.h>
+#else
+#include <ngtcp2/ngtcp2_crypto_boringssl.h>
+#define HX_FAIL(name, error, call) (hx_torture_library_fails(#name, __FILE__) ? (error) : call)
+
+#define nghttp2_option_new(...) HX_FAIL(nghttp2_option_new, NGHTTP2_ERR_NOMEM, nghttp2_option_new(__VA_ARGS__))
+#define nghttp2_session_callbacks_new(...)                                                                       \
+    HX_FAIL(nghttp2_session_callbacks_new, NGHTTP2_ERR_NOMEM, nghttp2_session_callbacks_new(__VA_ARGS__))
+#define nghttp2_session_client_new2(...)                                                                         \
+    HX_FAIL(nghttp2_session_client_new2, NGHTTP2_ERR_NOMEM, nghttp2_session_client_new2(__VA_ARGS__))
+#define nghttp2_submit_settings(...)                                                                             \
+    HX_FAIL(nghttp2_submit_settings, NGHTTP2_ERR_NOMEM, nghttp2_submit_settings(__VA_ARGS__))
+#define nghttp2_session_consume(...)                                                                             \
+    HX_FAIL(nghttp2_session_consume, NGHTTP2_ERR_NOMEM, nghttp2_session_consume(__VA_ARGS__))
+#define nghttp2_session_consume_connection(...)                                                                  \
+    HX_FAIL(nghttp2_session_consume_connection, NGHTTP2_ERR_NOMEM, nghttp2_session_consume_connection(__VA_ARGS__))
+#define nghttp2_session_set_local_window_size(...)                                                               \
+    HX_FAIL(nghttp2_session_set_local_window_size, NGHTTP2_ERR_NOMEM,                                            \
+            nghttp2_session_set_local_window_size(__VA_ARGS__))
+#define nghttp2_submit_rst_stream(...)                                                                           \
+    HX_FAIL(nghttp2_submit_rst_stream, NGHTTP2_ERR_NOMEM, nghttp2_submit_rst_stream(__VA_ARGS__))
+#define nghttp2_session_resume_data(...)                                                                         \
+    HX_FAIL(nghttp2_session_resume_data, NGHTTP2_ERR_INVALID_ARGUMENT, nghttp2_session_resume_data(__VA_ARGS__))
+#define nghttp2_session_set_stream_user_data(...)                                                                \
+    HX_FAIL(nghttp2_session_set_stream_user_data, NGHTTP2_ERR_INVALID_ARGUMENT,                                  \
+            nghttp2_session_set_stream_user_data(__VA_ARGS__))
+#if NGHTTP2_VERSION_NUM < 0x013d00
+#define nghttp2_submit_request(...)                                                                              \
+    HX_FAIL(nghttp2_submit_request, NGHTTP2_ERR_NOMEM, nghttp2_submit_request(__VA_ARGS__))
+#define nghttp2_session_mem_recv(...)                                                                            \
+    HX_FAIL(nghttp2_session_mem_recv, NGHTTP2_ERR_NOMEM, nghttp2_session_mem_recv(__VA_ARGS__))
+#define nghttp2_session_mem_send(...)                                                                            \
+    HX_FAIL(nghttp2_session_mem_send, NGHTTP2_ERR_NOMEM, nghttp2_session_mem_send(__VA_ARGS__))
+#else
+#define nghttp2_submit_request2(...)                                                                             \
+    HX_FAIL(nghttp2_submit_request2, NGHTTP2_ERR_NOMEM, nghttp2_submit_request2(__VA_ARGS__))
+#define nghttp2_session_mem_recv2(...)                                                                           \
+    HX_FAIL(nghttp2_session_mem_recv2, NGHTTP2_ERR_NOMEM, nghttp2_session_mem_recv2(__VA_ARGS__))
+#define nghttp2_session_mem_send2(...)                                                                           \
+    HX_FAIL(nghttp2_session_mem_send2, NGHTTP2_ERR_NOMEM, nghttp2_session_mem_send2(__VA_ARGS__))
+#endif
+
+#undef inflateInit2_
+#define inflateInit2_(...) HX_FAIL(inflateInit2, Z_MEM_ERROR, inflateInit2_(__VA_ARGS__))
+#define inflate(...) HX_FAIL(inflate, Z_MEM_ERROR, inflate(__VA_ARGS__))
+#define inflateReset(...) HX_FAIL(inflateReset, Z_STREAM_ERROR, inflateReset(__VA_ARGS__))
+
+#ifdef HX_H3
+#define nghttp3_conn_client_new_versioned(...)                                                                   \
+    HX_FAIL(nghttp3_conn_client_new, NGHTTP3_ERR_NOMEM, nghttp3_conn_client_new_versioned(__VA_ARGS__))
+#define nghttp3_conn_bind_control_stream(...)                                                                    \
+    HX_FAIL(nghttp3_conn_bind_control_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_bind_control_stream(__VA_ARGS__))
+#define nghttp3_conn_bind_qpack_streams(...)                                                                     \
+    HX_FAIL(nghttp3_conn_bind_qpack_streams, NGHTTP3_ERR_NOMEM, nghttp3_conn_bind_qpack_streams(__VA_ARGS__))
+#define nghttp3_conn_submit_request(...)                                                                         \
+    HX_FAIL(nghttp3_conn_submit_request, NGHTTP3_ERR_NOMEM, nghttp3_conn_submit_request(__VA_ARGS__))
+#define nghttp3_conn_read_stream2(...)                                                                           \
+    HX_FAIL(nghttp3_conn_read_stream2, NGHTTP3_ERR_NOMEM, nghttp3_conn_read_stream2(__VA_ARGS__))
+#define nghttp3_conn_writev_stream(...)                                                                          \
+    HX_FAIL(nghttp3_conn_writev_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_writev_stream(__VA_ARGS__))
+#define nghttp3_conn_add_write_offset(...)                                                                       \
+    HX_FAIL(nghttp3_conn_add_write_offset, NGHTTP3_ERR_NOMEM, nghttp3_conn_add_write_offset(__VA_ARGS__))
+#define nghttp3_conn_add_ack_offset(...)                                                                         \
+    HX_FAIL(nghttp3_conn_add_ack_offset, NGHTTP3_ERR_NOMEM, nghttp3_conn_add_ack_offset(__VA_ARGS__))
+#define nghttp3_conn_unblock_stream(...)                                                                         \
+    HX_FAIL(nghttp3_conn_unblock_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_unblock_stream(__VA_ARGS__))
+#define nghttp3_conn_resume_stream(...)                                                                          \
+    HX_FAIL(nghttp3_conn_resume_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_resume_stream(__VA_ARGS__))
+#define nghttp3_conn_close_stream(...)                                                                           \
+    HX_FAIL(nghttp3_conn_close_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_close_stream(__VA_ARGS__))
+#define nghttp3_conn_shutdown_stream_read(...)                                                                   \
+    HX_FAIL(nghttp3_conn_shutdown_stream_read, NGHTTP3_ERR_NOMEM, nghttp3_conn_shutdown_stream_read(__VA_ARGS__))
+#define ngtcp2_conn_client_new_versioned(...)                                                                    \
+    HX_FAIL(ngtcp2_conn_client_new, NGTCP2_ERR_NOMEM, ngtcp2_conn_client_new_versioned(__VA_ARGS__))
+#define ngtcp2_conn_open_bidi_stream(...)                                                                        \
+    HX_FAIL(ngtcp2_conn_open_bidi_stream, NGTCP2_ERR_NOMEM, ngtcp2_conn_open_bidi_stream(__VA_ARGS__))
+#define ngtcp2_conn_open_uni_stream(...)                                                                         \
+    HX_FAIL(ngtcp2_conn_open_uni_stream, NGTCP2_ERR_NOMEM, ngtcp2_conn_open_uni_stream(__VA_ARGS__))
+#define ngtcp2_conn_writev_stream_versioned(...)                                                                 \
+    HX_FAIL(ngtcp2_conn_writev_stream, NGTCP2_ERR_NOMEM, ngtcp2_conn_writev_stream_versioned(__VA_ARGS__))
+#define ngtcp2_conn_read_pkt_versioned(...)                                                                      \
+    HX_FAIL(ngtcp2_conn_read_pkt, NGTCP2_ERR_NOMEM, ngtcp2_conn_read_pkt_versioned(__VA_ARGS__))
+#define ngtcp2_conn_write_connection_close_versioned(...)                                                        \
+    HX_FAIL(ngtcp2_conn_write_connection_close, NGTCP2_ERR_NOMEM,                                                 \
+            ngtcp2_conn_write_connection_close_versioned(__VA_ARGS__))
+#define ngtcp2_conn_handle_expiry(...)                                                                           \
+    HX_FAIL(ngtcp2_conn_handle_expiry, NGTCP2_ERR_IDLE_CLOSE, ngtcp2_conn_handle_expiry(__VA_ARGS__))
+#define ngtcp2_conn_extend_max_stream_offset(...)                                                                \
+    HX_FAIL(ngtcp2_conn_extend_max_stream_offset, NGTCP2_ERR_NOMEM, ngtcp2_conn_extend_max_stream_offset(__VA_ARGS__))
+#define ngtcp2_conn_shutdown_stream(...)                                                                         \
+    HX_FAIL(ngtcp2_conn_shutdown_stream, NGTCP2_ERR_NOMEM, ngtcp2_conn_shutdown_stream(__VA_ARGS__))
+#define ngtcp2_conn_shutdown_stream_read(...)                                                                    \
+    HX_FAIL(ngtcp2_conn_shutdown_stream_read, NGTCP2_ERR_NOMEM, ngtcp2_conn_shutdown_stream_read(__VA_ARGS__))
+#define ngtcp2_conn_shutdown_stream_write(...)                                                                   \
+    HX_FAIL(ngtcp2_conn_shutdown_stream_write, NGTCP2_ERR_NOMEM, ngtcp2_conn_shutdown_stream_write(__VA_ARGS__))
+#ifdef HX_H3_OSSL
+#define ngtcp2_crypto_ossl_ctx_new(...) HX_FAIL(ngtcp2_crypto_ossl_ctx_new, -1, ngtcp2_crypto_ossl_ctx_new(__VA_ARGS__))
+#define ngtcp2_crypto_ossl_configure_client_session(...)                                                         \
+    HX_FAIL(ngtcp2_crypto_ossl_configure_client_session, -1, ngtcp2_crypto_ossl_configure_client_session(__VA_ARGS__))
+#else
+#define ngtcp2_crypto_boringssl_configure_client_context(...)                                                    \
+    HX_FAIL(ngtcp2_crypto_boringssl_configure_client_context, -1,                                                 \
+            ngtcp2_crypto_boringssl_configure_client_context(__VA_ARGS__))
+#endif
+#endif
+
+#endif
+#endif
 
 void *hx_torture_malloc(size_t n, const char *file);
 void *hx_torture_calloc(size_t n, size_t size, const char *file);
@@ -32,6 +149,7 @@ int hx_torture_getaddrinfo(const char *host, const char *port, const struct addr
 ssize_t hx_torture_getrandom(void *buf, size_t len, unsigned flags, const char *file);
 int hx_torture_tls_fails(const char *name, const char *file);
 void hx_torture_tls_io(const char *name, SSL *ssl, const char *file);
+int hx_torture_library_fails(const char *name, const char *file);
 
 #undef malloc
 #undef calloc
@@ -75,5 +193,108 @@ void hx_torture_tls_io(const char *name, SSL *ssl, const char *file);
 #define SSL_read(ssl, b, n) (hx_torture_tls_io("SSL_read", ssl, __FILE__), SSL_read(ssl, b, n))
 #define SSL_write(ssl, b, n) (hx_torture_tls_io("SSL_write", ssl, __FILE__), SSL_write(ssl, b, n))
 #define SSL_peek(ssl, b, n) (hx_torture_tls_io("SSL_peek", ssl, __FILE__), SSL_peek(ssl, b, n))
+
+#define HX_FAIL(name, error, call) (hx_torture_library_fails(#name, __FILE__) ? (error) : call)
+
+#define nghttp2_option_new(...) HX_FAIL(nghttp2_option_new, NGHTTP2_ERR_NOMEM, nghttp2_option_new(__VA_ARGS__))
+#define nghttp2_session_callbacks_new(...)                                                                       \
+    HX_FAIL(nghttp2_session_callbacks_new, NGHTTP2_ERR_NOMEM, nghttp2_session_callbacks_new(__VA_ARGS__))
+#define nghttp2_session_client_new2(...)                                                                         \
+    HX_FAIL(nghttp2_session_client_new2, NGHTTP2_ERR_NOMEM, nghttp2_session_client_new2(__VA_ARGS__))
+#define nghttp2_submit_settings(...)                                                                             \
+    HX_FAIL(nghttp2_submit_settings, NGHTTP2_ERR_NOMEM, nghttp2_submit_settings(__VA_ARGS__))
+#define nghttp2_session_consume(...)                                                                             \
+    HX_FAIL(nghttp2_session_consume, NGHTTP2_ERR_NOMEM, nghttp2_session_consume(__VA_ARGS__))
+#define nghttp2_session_consume_connection(...)                                                                  \
+    HX_FAIL(nghttp2_session_consume_connection, NGHTTP2_ERR_NOMEM, nghttp2_session_consume_connection(__VA_ARGS__))
+#define nghttp2_session_set_local_window_size(...)                                                               \
+    HX_FAIL(nghttp2_session_set_local_window_size, NGHTTP2_ERR_NOMEM,                                            \
+            nghttp2_session_set_local_window_size(__VA_ARGS__))
+#define nghttp2_submit_rst_stream(...)                                                                           \
+    HX_FAIL(nghttp2_submit_rst_stream, NGHTTP2_ERR_NOMEM, nghttp2_submit_rst_stream(__VA_ARGS__))
+#define nghttp2_session_resume_data(...)                                                                         \
+    HX_FAIL(nghttp2_session_resume_data, NGHTTP2_ERR_INVALID_ARGUMENT, nghttp2_session_resume_data(__VA_ARGS__))
+#define nghttp2_session_set_stream_user_data(...)                                                                \
+    HX_FAIL(nghttp2_session_set_stream_user_data, NGHTTP2_ERR_INVALID_ARGUMENT,                                  \
+            nghttp2_session_set_stream_user_data(__VA_ARGS__))
+#if NGHTTP2_VERSION_NUM < 0x013d00
+#define nghttp2_submit_request(...)                                                                              \
+    HX_FAIL(nghttp2_submit_request, NGHTTP2_ERR_NOMEM, nghttp2_submit_request(__VA_ARGS__))
+#define nghttp2_session_mem_recv(...)                                                                            \
+    HX_FAIL(nghttp2_session_mem_recv, NGHTTP2_ERR_NOMEM, nghttp2_session_mem_recv(__VA_ARGS__))
+#define nghttp2_session_mem_send(...)                                                                            \
+    HX_FAIL(nghttp2_session_mem_send, NGHTTP2_ERR_NOMEM, nghttp2_session_mem_send(__VA_ARGS__))
+#else
+#define nghttp2_submit_request2(...)                                                                             \
+    HX_FAIL(nghttp2_submit_request2, NGHTTP2_ERR_NOMEM, nghttp2_submit_request2(__VA_ARGS__))
+#define nghttp2_session_mem_recv2(...)                                                                           \
+    HX_FAIL(nghttp2_session_mem_recv2, NGHTTP2_ERR_NOMEM, nghttp2_session_mem_recv2(__VA_ARGS__))
+#define nghttp2_session_mem_send2(...)                                                                           \
+    HX_FAIL(nghttp2_session_mem_send2, NGHTTP2_ERR_NOMEM, nghttp2_session_mem_send2(__VA_ARGS__))
+#endif
+
+#undef inflateInit2_
+#define inflateInit2_(...) HX_FAIL(inflateInit2, Z_MEM_ERROR, inflateInit2_(__VA_ARGS__))
+#define inflate(...) HX_FAIL(inflate, Z_MEM_ERROR, inflate(__VA_ARGS__))
+#define inflateReset(...) HX_FAIL(inflateReset, Z_STREAM_ERROR, inflateReset(__VA_ARGS__))
+
+#ifdef HX_H3
+#define nghttp3_conn_client_new_versioned(...)                                                                   \
+    HX_FAIL(nghttp3_conn_client_new, NGHTTP3_ERR_NOMEM, nghttp3_conn_client_new_versioned(__VA_ARGS__))
+#define nghttp3_conn_bind_control_stream(...)                                                                    \
+    HX_FAIL(nghttp3_conn_bind_control_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_bind_control_stream(__VA_ARGS__))
+#define nghttp3_conn_bind_qpack_streams(...)                                                                     \
+    HX_FAIL(nghttp3_conn_bind_qpack_streams, NGHTTP3_ERR_NOMEM, nghttp3_conn_bind_qpack_streams(__VA_ARGS__))
+#define nghttp3_conn_submit_request(...)                                                                         \
+    HX_FAIL(nghttp3_conn_submit_request, NGHTTP3_ERR_NOMEM, nghttp3_conn_submit_request(__VA_ARGS__))
+#define nghttp3_conn_read_stream2(...)                                                                           \
+    HX_FAIL(nghttp3_conn_read_stream2, NGHTTP3_ERR_NOMEM, nghttp3_conn_read_stream2(__VA_ARGS__))
+#define nghttp3_conn_writev_stream(...)                                                                          \
+    HX_FAIL(nghttp3_conn_writev_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_writev_stream(__VA_ARGS__))
+#define nghttp3_conn_add_write_offset(...)                                                                       \
+    HX_FAIL(nghttp3_conn_add_write_offset, NGHTTP3_ERR_NOMEM, nghttp3_conn_add_write_offset(__VA_ARGS__))
+#define nghttp3_conn_add_ack_offset(...)                                                                         \
+    HX_FAIL(nghttp3_conn_add_ack_offset, NGHTTP3_ERR_NOMEM, nghttp3_conn_add_ack_offset(__VA_ARGS__))
+#define nghttp3_conn_unblock_stream(...)                                                                         \
+    HX_FAIL(nghttp3_conn_unblock_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_unblock_stream(__VA_ARGS__))
+#define nghttp3_conn_resume_stream(...)                                                                          \
+    HX_FAIL(nghttp3_conn_resume_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_resume_stream(__VA_ARGS__))
+#define nghttp3_conn_close_stream(...)                                                                           \
+    HX_FAIL(nghttp3_conn_close_stream, NGHTTP3_ERR_NOMEM, nghttp3_conn_close_stream(__VA_ARGS__))
+#define nghttp3_conn_shutdown_stream_read(...)                                                                   \
+    HX_FAIL(nghttp3_conn_shutdown_stream_read, NGHTTP3_ERR_NOMEM, nghttp3_conn_shutdown_stream_read(__VA_ARGS__))
+#define ngtcp2_conn_client_new_versioned(...)                                                                    \
+    HX_FAIL(ngtcp2_conn_client_new, NGTCP2_ERR_NOMEM, ngtcp2_conn_client_new_versioned(__VA_ARGS__))
+#define ngtcp2_conn_open_bidi_stream(...)                                                                        \
+    HX_FAIL(ngtcp2_conn_open_bidi_stream, NGTCP2_ERR_NOMEM, ngtcp2_conn_open_bidi_stream(__VA_ARGS__))
+#define ngtcp2_conn_open_uni_stream(...)                                                                         \
+    HX_FAIL(ngtcp2_conn_open_uni_stream, NGTCP2_ERR_NOMEM, ngtcp2_conn_open_uni_stream(__VA_ARGS__))
+#define ngtcp2_conn_writev_stream_versioned(...)                                                                 \
+    HX_FAIL(ngtcp2_conn_writev_stream, NGTCP2_ERR_NOMEM, ngtcp2_conn_writev_stream_versioned(__VA_ARGS__))
+#define ngtcp2_conn_read_pkt_versioned(...)                                                                      \
+    HX_FAIL(ngtcp2_conn_read_pkt, NGTCP2_ERR_NOMEM, ngtcp2_conn_read_pkt_versioned(__VA_ARGS__))
+#define ngtcp2_conn_write_connection_close_versioned(...)                                                        \
+    HX_FAIL(ngtcp2_conn_write_connection_close, NGTCP2_ERR_NOMEM,                                                 \
+            ngtcp2_conn_write_connection_close_versioned(__VA_ARGS__))
+#define ngtcp2_conn_handle_expiry(...)                                                                           \
+    HX_FAIL(ngtcp2_conn_handle_expiry, NGTCP2_ERR_IDLE_CLOSE, ngtcp2_conn_handle_expiry(__VA_ARGS__))
+#define ngtcp2_conn_extend_max_stream_offset(...)                                                                \
+    HX_FAIL(ngtcp2_conn_extend_max_stream_offset, NGTCP2_ERR_NOMEM, ngtcp2_conn_extend_max_stream_offset(__VA_ARGS__))
+#define ngtcp2_conn_shutdown_stream(...)                                                                         \
+    HX_FAIL(ngtcp2_conn_shutdown_stream, NGTCP2_ERR_NOMEM, ngtcp2_conn_shutdown_stream(__VA_ARGS__))
+#define ngtcp2_conn_shutdown_stream_read(...)                                                                    \
+    HX_FAIL(ngtcp2_conn_shutdown_stream_read, NGTCP2_ERR_NOMEM, ngtcp2_conn_shutdown_stream_read(__VA_ARGS__))
+#define ngtcp2_conn_shutdown_stream_write(...)                                                                   \
+    HX_FAIL(ngtcp2_conn_shutdown_stream_write, NGTCP2_ERR_NOMEM, ngtcp2_conn_shutdown_stream_write(__VA_ARGS__))
+#ifdef HX_H3_OSSL
+#define ngtcp2_crypto_ossl_ctx_new(...) HX_FAIL(ngtcp2_crypto_ossl_ctx_new, -1, ngtcp2_crypto_ossl_ctx_new(__VA_ARGS__))
+#define ngtcp2_crypto_ossl_configure_client_session(...)                                                         \
+    HX_FAIL(ngtcp2_crypto_ossl_configure_client_session, -1, ngtcp2_crypto_ossl_configure_client_session(__VA_ARGS__))
+#else
+#define ngtcp2_crypto_boringssl_configure_client_context(...)                                                    \
+    HX_FAIL(ngtcp2_crypto_boringssl_configure_client_context, -1,                                                 \
+            ngtcp2_crypto_boringssl_configure_client_context(__VA_ARGS__))
+#endif
+#endif
 
 #endif
