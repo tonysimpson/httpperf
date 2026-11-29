@@ -37,7 +37,7 @@
 #undef getaddrinfo
 #undef getrandom
 
-enum fault_class { ALLOCATION, SYSTEM_CALL, TLS_CALL, LIBRARY_CALL };
+enum fault_class { ALLOCATION, SYSTEM_CALL, TLS_CALL, LIBRARY_CALL, SHORT_IO, WOULD_BLOCK };
 
 static atomic_int testing;
 static atomic_long calls;
@@ -141,12 +141,63 @@ static bool reset(const char *name, int fd, const char *file) {
     return true;
 }
 
+static bool benign(enum fault_class class, const char *name, const char *file) {
+    if (!fail_now(class, file)) {
+        return false;
+    }
+    failed_call = name;
+    return true;
+}
+
+static bool datagram(int fd) {
+    int type = 0;
+    socklen_t len = sizeof(type);
+    getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len);
+    return type == SOCK_DGRAM;
+}
+
 ssize_t hx_torture_send(int fd, const void *buf, size_t len, int flags, const char *file) {
-    return reset("send", fd, file) ? -1 : send(fd, buf, len, flags);
+    if (reset("send", fd, file)) {
+        return -1;
+    }
+    if (benign(SHORT_IO, "send", file)) {
+        if (datagram(fd)) {
+            return (ssize_t)len;
+        }
+        len = len > 1 ? len / 2 : len;
+    }
+    if (benign(WOULD_BLOCK, "send", file)) {
+        errno = EAGAIN;
+        return -1;
+    }
+    return send(fd, buf, len, flags);
 }
 
 ssize_t hx_torture_recv(int fd, void *buf, size_t len, int flags, const char *file) {
-    return reset("recv", fd, file) ? -1 : recv(fd, buf, len, flags);
+    if (reset("recv", fd, file)) {
+        return -1;
+    }
+    if (benign(SHORT_IO, "recv", file)) {
+        if (datagram(fd)) {
+            if (recv(fd, buf, len, flags) >= 0) {
+                errno = EAGAIN;
+            }
+            return -1;
+        }
+        len = len > 1 ? 1 : len;
+    }
+    if (benign(WOULD_BLOCK, "recv", file)) {
+        errno = EAGAIN;
+        return -1;
+    }
+    return recv(fd, buf, len, flags);
+}
+
+int hx_torture_tls_length(const char *name, int n, const char *file) {
+    if (n > 1 && benign(SHORT_IO, name, file)) {
+        return strcmp(name, "SSL_read") == 0 ? 1 : n / 2;
+    }
+    return n;
 }
 
 ssize_t hx_torture_read(int fd, void *buf, size_t len, const char *file) {
@@ -567,7 +618,7 @@ static hx_req *start(hx_client *c, const hx_request *r, outcome *o) {
 static const char *problem;
 
 static bool settled(const outcome *o, int n, const char *body, int version) {
-    bool clean = !atomic_load(&failed);
+    bool clean = !atomic_load(&failed) || atomic_load(&testing) >= SHORT_IO;
     for (int i = 0; i < n; i++) {
         if (!o[i].started) {
             if (clean) {
@@ -816,7 +867,8 @@ static bool an_h3_cancel(void) {
 }
 #endif
 
-static const char *class_names[] = {"allocation", "system call", "TLS call", "library call"};
+static const char *class_names[] = {"allocation",   "system call",         "TLS call",
+                                    "library call", "short read or write", "EAGAIN"};
 
 static void torture_class(const char *name, bool (*scenario)(void), enum fault_class class) {
     atomic_store(&testing, class);
@@ -846,7 +898,7 @@ static void torture_class(const char *name, bool (*scenario)(void), enum fault_c
         }
     }
     atomic_store(&fail_at, 0);
-    printf("%s: %ld %ss, each failed in turn\n", name, total, class_names[class]);
+    printf("%s: %s, %ld points, each failed in turn\n", name, class_names[class], total);
 }
 
 static void torture(const char *name, bool (*scenario)(void)) {
@@ -854,6 +906,8 @@ static void torture(const char *name, bool (*scenario)(void)) {
     torture_class(name, scenario, SYSTEM_CALL);
     torture_class(name, scenario, TLS_CALL);
     torture_class(name, scenario, LIBRARY_CALL);
+    torture_class(name, scenario, SHORT_IO);
+    torture_class(name, scenario, WOULD_BLOCK);
 }
 
 int main(void) {
