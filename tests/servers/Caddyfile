@@ -1,0 +1,28 @@
+{
+	auto_https off
+	admin off
+	servers {
+		protocols h1 h2 h3
+	}
+}
+
+(site) {
+	bind 127.0.0.1
+	root * /srv/www
+	encode gzip
+	handle /upload {
+		respond 204
+	}
+	handle {
+		file_server
+	}
+}
+
+https://127.0.0.1:9442 {
+	tls /srv/tls/cert.pem /srv/tls/key.pem
+	import site
+}
+
+http://127.0.0.1:9082 {
+	import site
+}

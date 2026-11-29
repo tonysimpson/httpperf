@@ -71,6 +71,21 @@ jobs:
       - run: make hx-test DEPS=
       - run: HTTPPERF_BACKEND=hx .venv/bin/python -c "import httpperf; httpperf.Session(http_version='HTTP/3')"
 
+  servers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/cache@v6.1.0
+        with:
+          path: .deps
+          key: deps-ubuntu-24.04-${{ hashFiles('tools/build-libcurl.sh') }}
+      - run: test ! -f .deps/.built || touch .deps/.built
+      - uses: astral-sh/setup-uv@v10.3.3
+      - run: make venv PY_VERSION=3.13
+      - run: ENGINE=docker sh tests/servers/start.sh "$RUNNER_TEMP/servers" | tr ' ' '\n' >> "$GITHUB_ENV"
+      - run: HTTPPERF_BACKEND=hx .venv/bin/pytest -v tests/test_servers.py
+      - run: HTTPPERF_BACKEND=curl .venv/bin/pytest -v tests/test_servers.py
+
   macos:
     runs-on: macos-latest
     steps:
