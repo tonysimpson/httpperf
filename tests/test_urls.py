@@ -14,6 +14,16 @@ async def test_a_urls_own_encoding_is_sent_unchanged(wire, s, path):
     assert wire.target() == path
 
 
+async def test_an_empty_path_is_sent_as_a_slash(wire, s):
+    await s.get(wire.url)
+    assert wire.target() == "/"
+
+
+async def test_an_empty_path_with_a_query_is_sent_as_a_slash(wire, s):
+    await s.get(wire.url + "?a=1")
+    assert wire.target() == "/?a=1"
+
+
 async def test_params_keep_a_valueless_flag_in_the_url(wire, s):
     await s.get(wire.url + "/x?flag", params={"a": "1"})
     assert wire.target() == "/x?flag&a=1"

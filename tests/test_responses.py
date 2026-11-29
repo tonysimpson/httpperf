@@ -78,6 +78,12 @@ async def test_a_body_gzipped_twice(wire, s):
     assert (await s.get(wire.url)).body == b"hello"
 
 
+async def test_x_gzip_is_decoded_as_gzip(wire, s):
+    body = gzip.compress(b"hello")
+    wire.reply = b"HTTP/1.1 200 OK\r\nContent-Encoding: x-gzip\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+    assert (await s.get(wire.url)).body == b"hello"
+
+
 @pytest.mark.xfail(
     httpperf._httpperf.__name__ == "httpperf._httpperf", reason="curl stops after the first gzip member", strict=True
 )

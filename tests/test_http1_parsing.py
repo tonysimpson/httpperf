@@ -99,3 +99,33 @@ async def test_headers_that_never_end_are_an_error(s):
         await s.get("http://127.0.0.1:%d/" % listener.getsockname()[1], timeout=10)
     listener.close()
     assert not isinstance(caught.value, httpperf.Timeout)
+
+
+async def test_a_letter_in_the_content_length_is_rejected(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2x\r\n\r\nok"
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
+async def test_a_negative_content_length_is_rejected(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\nok"
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
+async def test_a_bare_cr_in_a_field_is_rejected(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nX-A: b\rc\r\nContent-Length: 2\r\n\r\nok"
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
+async def test_a_chunk_size_too_big_to_hold_is_rejected(wire, s):
+    chunked(wire, b"1" + b"0" * 20 + b"\r\nok\r\n0\r\n\r\n")
+    with pytest.raises(httpperf.RequestError):
+        await s.get(wire.url)
+
+
+async def test_trailer_fields_after_the_last_chunk_leave_the_connection_usable(wire, s):
+    chunked(wire, b"2\r\nok\r\n0\r\nX-T: 1\r\n\r\n")
+    assert [(await s.get(wire.url)).body for _ in range(2)] == [b"ok", b"ok"]
+    assert wire.connections == 1

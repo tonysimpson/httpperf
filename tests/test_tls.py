@@ -8,6 +8,7 @@ import threading
 
 import pytest
 import pytest_httpbin.certs
+from helpers import until
 
 import httpperf
 
@@ -260,11 +261,12 @@ async def test_empty_ca_certificates_as_bytes_trust_nothing(tls_url):
 
 
 class ClosingTLSServer:
-    def __init__(self, notify):
+    def __init__(self, notify, reply=b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"):
         certs = os.path.dirname(CA)
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.load_cert_chain(os.path.join(certs, "server.pem"), os.path.join(certs, "server.key"))
         self.notify = notify
+        self.reply = reply
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.url = "https://127.0.0.1:%d/" % self.listener.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
@@ -286,7 +288,7 @@ class ClosingTLSServer:
             if b"chunked" in data.lower():
                 while not data.endswith(b"0\r\n\r\n"):
                     data += tls.recv(65536)
-            tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            tls.sendall(self.reply)
             if self.notify:
                 tls.unwrap().close()
             else:
@@ -323,4 +325,53 @@ async def test_an_upload_after_a_tls_server_closed_an_idle_connection_succeeds(n
         await s.get(server.url)
         await asyncio.sleep(0.2)
         assert (await s.post(server.url, data=pieces())).body == b"ok"
+    server.listener.close()
+
+
+async def test_a_tls_body_without_a_length_ends_with_a_closure_alert():
+    server = ClosingTLSServer(True, b"HTTP/1.1 200 OK\r\n\r\nok")
+    async with httpperf.Session(verify=CA) as s:
+        assert (await s.get(server.url)).body == b"ok"
+    server.listener.close()
+
+
+async def test_a_tls_body_without_a_length_is_cut_short_without_a_closure_alert():
+    server = ClosingTLSServer(False, b"HTTP/1.1 200 OK\r\n\r\nok")
+    async with httpperf.Session(verify=CA) as s:
+        with pytest.raises(httpperf.RequestError):
+            await s.get(server.url)
+    server.listener.close()
+
+
+class ClosureRecordingTLSServer:
+    def __init__(self):
+        certs = os.path.dirname(CA)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(os.path.join(certs, "server.pem"), os.path.join(certs, "server.key"))
+        self.closes = []
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = "https://127.0.0.1:%d/" % self.listener.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        connection, _ = self.listener.accept()
+        with self.context.wrap_socket(connection, server_side=True, suppress_ragged_eofs=False) as tls:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += tls.recv(65536)
+            tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            try:
+                while tls.recv(65536):
+                    pass
+                self.closes.append("closure alert")
+            except (OSError, ssl.SSLError):
+                self.closes.append("no closure alert")
+
+
+async def test_closing_a_tls_connection_sends_a_closure_alert():
+    server = ClosureRecordingTLSServer()
+    async with httpperf.Session(verify=CA, connections="session") as s:
+        await s.get(server.url)
+    assert await until(lambda: server.closes)
+    assert server.closes == ["closure alert"]
     server.listener.close()

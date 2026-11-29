@@ -494,3 +494,51 @@ async def test_a_direct_request_does_not_use_a_proxied_connection(wire, other_wi
         await proxied.get(wire.url + "/a")
         await direct.get(wire.url + "/b")
     assert [wire.target(), other_wire.target()] == ["/b", wire.url + "/a"]
+
+
+async def test_an_http_1_0_response_without_keep_alive_is_not_reused(wire, s):
+    wire.reply = b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"
+    await s.get(wire.url)
+    await s.get(wire.url)
+    assert wire.connections == 2
+
+
+async def test_bytes_after_a_response_are_not_read_as_the_next_one(wire, s):
+    wire.reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nstray"
+    await s.get(wire.url)
+    await asyncio.sleep(0.1)
+    assert (await s.get(wire.url)).body == b"ok"
+
+
+class DropAfterFirstServer:
+    def __init__(self):
+        self.connections = 0
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = "http://127.0.0.1:%d/" % self.listener.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            connection, _ = self.listener.accept()
+            self.connections += 1
+            threading.Thread(target=self.handle, args=(connection, self.connections == 1), daemon=True).start()
+
+    def handle(self, connection, answer_first):
+        with connection, connection.makefile("rb") as reader:
+            if answer_first:
+                self.read_head(reader)
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            self.read_head(reader)
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+
+    def read_head(self, reader):
+        while reader.readline() not in (b"\r\n", b""):
+            pass
+
+
+async def test_a_retry_that_fails_is_not_retried_again(s):
+    server = DropAfterFirstServer()
+    await s.get(server.url)
+    with pytest.raises(httpperf.RequestError):
+        await s.get(server.url)
+    assert server.connections == 2
