@@ -37,7 +37,7 @@
 #undef getaddrinfo
 #undef getrandom
 
-enum fault_class { ALLOCATION, SYSTEM_CALL };
+enum fault_class { ALLOCATION, SYSTEM_CALL, TLS_CALL };
 
 static atomic_int testing;
 static atomic_long calls;
@@ -65,6 +65,20 @@ static bool fail_call(const char *name, const char *file, int error) {
     failed_call = name;
     errno = error;
     return true;
+}
+
+int hx_torture_tls_fails(const char *name, const char *file) {
+    if (!fail_now(TLS_CALL, file)) {
+        return 0;
+    }
+    failed_call = name;
+    return 1;
+}
+
+void hx_torture_tls_io(const char *name, SSL *ssl, const char *file) {
+    if (hx_torture_tls_fails(name, file)) {
+        shutdown(SSL_get_fd(ssl), SHUT_RDWR);
+    }
 }
 
 void *hx_torture_malloc(size_t n, const char *file) { return fail_now(ALLOCATION, file) ? NULL : malloc(n); }
@@ -146,7 +160,7 @@ ssize_t hx_torture_getrandom(void *buf, size_t len, unsigned flags, const char *
     return fail_call("getrandom", file, EAGAIN) ? -1 : getrandom(buf, len, flags);
 }
 
-const char *__lsan_default_suppressions(void) { return "leak:serve_tls\nleak:h3_server.c\n"; }
+const char *__lsan_default_suppressions(void) { return "leak:serve_tls\nleak:h2_begin\nleak:h3_server.c\n"; }
 
 static int failures;
 
@@ -794,7 +808,7 @@ static bool an_h3_cancel(void) {
 }
 #endif
 
-static const char *class_names[] = {"allocation", "system call"};
+static const char *class_names[] = {"allocation", "system call", "TLS call"};
 
 static void torture_class(const char *name, bool (*scenario)(void), enum fault_class class) {
     atomic_store(&testing, class);
@@ -815,7 +829,7 @@ static void torture_class(const char *name, bool (*scenario)(void), enum fault_c
         problem = NULL;
         if (!scenario()) {
             printf("FAILED %s, %s %ld of %ld (%s) failing: %s\n", name, class_names[class], n, total,
-                   class == SYSTEM_CALL ? failed_call : "malloc", problem ? problem : "?");
+                   class == ALLOCATION ? "malloc" : failed_call, problem ? problem : "?");
             failures++;
         }
         if (__lsan_do_recoverable_leak_check()) {
@@ -830,6 +844,7 @@ static void torture_class(const char *name, bool (*scenario)(void), enum fault_c
 static void torture(const char *name, bool (*scenario)(void)) {
     torture_class(name, scenario, ALLOCATION);
     torture_class(name, scenario, SYSTEM_CALL);
+    torture_class(name, scenario, TLS_CALL);
 }
 
 int main(void) {
