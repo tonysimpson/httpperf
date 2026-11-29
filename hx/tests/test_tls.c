@@ -66,6 +66,10 @@ static void *serve_one(void *arg) {
             }
             if (strstr(buf, " /reused ") != NULL) {
                 reply(ssl, SSL_session_reused(ssl) ? "1" : "0", 1);
+            } else if (strstr(buf, " /medium ") != NULL) {
+                static char medium[8000];
+                memset(medium, 'x', sizeof(medium));
+                reply(ssl, medium, sizeof(medium));
             } else if (strstr(buf, " /big ") != NULL) {
                 static char big[100000];
                 memset(big, 'x', sizeof(big));
@@ -234,6 +238,8 @@ typedef struct {
     size_t body_total;
     int done;
     hx_event last;
+    hx_req *req;
+    bool pause_on_body;
 } outcome;
 
 static loop the_loop;
@@ -261,6 +267,10 @@ static void run(hx_client *c, int wanted, int max_ms) {
                     memcpy(mine->body + mine->body_len, events[i].data, n);
                     mine->body_len += n;
                     mine->body_total += events[i].len;
+                    if (mine->pause_on_body) {
+                        mine->pause_on_body = false;
+                        hx_request_pause(mine->req, true);
+                    }
                 } else if (events[i].type == HX_EV_DONE) {
                     mine->done++;
                     mine->last = events[i];
@@ -434,6 +444,18 @@ static void test_a_missing_client_certificate_is_a_certificate_error(void) {
     finish_client(c);
 }
 
+static void test_a_resumed_request_gets_the_rest_already_decrypted(void) {
+    hx_client *c = client(1024);
+    hx_request r = get("/medium");
+    outcome o = {.pause_on_body = true};
+    o.req = hx_request_start(c, &r, &o);
+    run(c, 1, 300);
+    hx_request_pause(o.req, false);
+    run(c, 1, 2000);
+    CHECK(o.done == 1 && o.last.error == HX_OK && o.body_total == 8000);
+    finish_client(c);
+}
+
 static void test_the_next_request_reuses_the_tls_connection(void) {
     hx_client *c = client(0);
     outcome first = fetch(c, get("/"));
@@ -559,6 +581,7 @@ int main(void) {
     test_a_missing_ca_file_is_a_ca_error();
     test_a_missing_client_certificate_is_a_certificate_error();
     test_the_next_request_reuses_the_tls_connection();
+    test_a_resumed_request_gets_the_rest_already_decrypted();
     test_a_new_connection_resumes_the_tls_session();
     test_a_session_outlives_its_closed_connection();
     test_another_tls_cache_does_not_resume();
