@@ -18,7 +18,9 @@ run() {
 }
 run nginx docker.io/library/nginx:1.29 nginx -c /conf/nginx.conf -g 'daemon off;'
 run caddy docker.io/library/caddy:2.10 caddy run --config /conf/Caddyfile --adapter caddyfile
-for port in 9081 9082 9441 9442; do
+$engine build -q -t httpperf-h2o -f "$here/h2o.Dockerfile" "$here" >/dev/null
+run h2o localhost/httpperf-h2o -c /conf/h2o.conf
+for port in 9081 9082 9083 9441 9442 9443; do
     i=0
     until curl -sko /dev/null "http://127.0.0.1:$port/small.txt" || curl -sko /dev/null "https://127.0.0.1:$port/small.txt"; do
         i=$((i + 1))
@@ -26,4 +28,4 @@ for port in 9081 9082 9441 9442; do
         sleep 0.1
     done
 done
-echo "HTTPPERF_SERVERS=nginx,caddy HTTPPERF_SERVERS_DIR=$dir"
+echo "HTTPPERF_SERVERS=nginx,caddy,h2o HTTPPERF_SERVERS_DIR=$dir"
