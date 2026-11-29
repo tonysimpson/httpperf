@@ -25,7 +25,7 @@ HX_H3_LIBS := -lngtcp2_crypto_ossl -lngtcp2 -lnghttp3
 endif
 HX_LIBS := $(HX_H3_LIBS) -lz -lssl -lcrypto -lnghttp2
 
-.PHONY: venv deps test hx-test ci-local lint lint-fix clean distclean release
+.PHONY: venv deps test hx-test coverage ci-local lint lint-fix clean distclean release
 
 venv: $(INSTALLED)
 
@@ -45,7 +45,8 @@ $(INSTALLED): setup.py pyproject.toml $(DEPS_BUILT) $(wildcard src/*.c src/*.h s
 	python3 -m venv .tools
 	.tools/bin/pip install uv
 
-HX_TEST_CFLAGS := -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -pthread \
+HX_SANITIZE ?= -fsanitize=address,undefined
+HX_TEST_CFLAGS := -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Wno-unused-parameter $(HX_SANITIZE) -pthread \
 	$(DEPS_CFLAGS) $(HX_H3_CFLAGS) $(CFLAGS) $(DEPS_LDFLAGS) $(LDFLAGS)
 
 hx-test: $(DEPS_BUILT)
@@ -73,6 +74,10 @@ hx-test: $(DEPS_BUILT)
 	build/hx/test_buf
 	build/hx/test_torture
 	$(if $(HX_H3_LIBS),build/hx/test_h3)
+
+coverage: $(DEPS_BUILT) | $(UV)
+	UV=$(UV) DEPS="$(DEPS)" PY_VERSION=$(PY_VERSION) GROUPS="$(GROUPS)" DEPS_CFLAGS="$(DEPS_CFLAGS)" \
+		DEPS_LDFLAGS="$(DEPS_LDFLAGS)" sh tools/coverage.sh
 
 test: $(INSTALLED)
 	$(PYTHON) -m pytest

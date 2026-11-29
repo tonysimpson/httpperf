@@ -86,6 +86,26 @@ jobs:
       - run: HTTPPERF_BACKEND=hx .venv/bin/pytest -v tests/test_servers.py
       - run: HTTPPERF_BACKEND=curl .venv/bin/pytest -v tests/test_servers.py
 
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/cache@v6.1.0
+        with:
+          path: .deps
+          key: deps-ubuntu-24.04-${{ hashFiles('tools/build-libcurl.sh') }}
+      - run: test ! -f .deps/.built || touch .deps/.built
+      - uses: astral-sh/setup-uv@v10.3.3
+      - run: make coverage PY_VERSION=3.13
+      - run: >-
+          { echo "| File | Branches | Taken | Cover |"; echo "|---|---|---|---|";
+          awk '/^hx\/src|^TOTAL/ { print "| " $1 " | " $2 " | " $3 " | " $4 " |" }' build/coverage/branches.txt; }
+          >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: build/coverage/index*
+
   macos:
     runs-on: macos-latest
     steps:
