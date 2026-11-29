@@ -172,6 +172,7 @@ typedef struct Share {
     long max_host_connections;
     long max_connections;
     long connections;
+    pthread_mutex_t limiter_lock;
     HostSlot *hosts;
     HostSlot *hosts_tail;
     HostSlot *ready_head;
@@ -207,6 +208,7 @@ static Share *share_new(bool share_connections, bool share_tls, long max_host_co
     for (int i = 0; i < CURL_LOCK_DATA_LAST; i++) {
         pthread_mutex_init(&share->locks[i], NULL);
     }
+    pthread_mutex_init(&share->limiter_lock, NULL);
     atomic_init(&share->refs, 1);
     share->max_host_connections = max_host_connections;
     share->max_connections = max_connections;
@@ -245,6 +247,7 @@ static void share_decref(Share *share) {
     for (int i = 0; i < CURL_LOCK_DATA_LAST; i++) {
         pthread_mutex_destroy(&share->locks[i]);
     }
+    pthread_mutex_destroy(&share->limiter_lock);
     free(share);
 }
 
@@ -1209,7 +1212,7 @@ static size_t url_prefix(const char *url) {
     return n + 3 + strcspn(url + n + 3, "/?#");
 }
 
-static HostSlot *host_slot(Share *share, const char *url) {
+static HostSlot *host_slot_unlocked(Share *share, const char *url) {
     host_prune(share);
     size_t len = url_prefix(url);
     HostSlot *h = share->hosts;
@@ -1248,6 +1251,13 @@ static HostSlot *host_slot(Share *share, const char *url) {
         h->prefix_len = len;
     }
     host_touch(share, h);
+    return h;
+}
+
+static HostSlot *host_slot(Share *share, const char *url) {
+    pthread_mutex_lock(&share->limiter_lock);
+    HostSlot *h = host_slot_unlocked(share, url);
+    pthread_mutex_unlock(&share->limiter_lock);
     return h;
 }
 
@@ -1386,10 +1396,12 @@ static bool slot_free(Share *share, HostSlot *h) {
 static long host_usage(HostSlot *h) { return h->multiplexed ? h->active > 0 : h->active; }
 
 static void host_update(Share *share, HostSlot *h, long delta, bool multiplexed) {
+    pthread_mutex_lock(&share->limiter_lock);
     share->connections -= host_usage(h);
     h->active += delta;
     h->multiplexed = multiplexed;
     share->connections += host_usage(h);
+    pthread_mutex_unlock(&share->limiter_lock);
 }
 
 static PyObject *limiter_state(Share *share) {
@@ -1400,17 +1412,21 @@ static PyObject *limiter_state(Share *share) {
     if (hosts == NULL) {
         return NULL;
     }
+    pthread_mutex_lock(&share->limiter_lock);
+    long connections = share->connections;
     for (HostSlot *h = share->hosts; h != NULL; h = h->next) {
         PyObject *state = Py_BuildValue("{s:l,s:l,s:O}", "active", h->active, "waiting", h->waiting, "multiplexed",
                                         h->multiplexed ? Py_True : Py_False);
         if (state == NULL || PyDict_SetItemString(hosts, h->key, state) == -1) {
+            pthread_mutex_unlock(&share->limiter_lock);
             Py_XDECREF(state);
             Py_DECREF(hosts);
             return NULL;
         }
         Py_DECREF(state);
     }
-    return Py_BuildValue("{s:l,s:N}", "connections", share->connections, "hosts", hosts);
+    pthread_mutex_unlock(&share->limiter_lock);
+    return Py_BuildValue("{s:l,s:N}", "connections", connections, "hosts", hosts);
 }
 
 static void ready_remove(Share *share, HostSlot *h) {
@@ -1440,6 +1456,7 @@ static void ready_append(Share *share, HostSlot *h) {
 }
 
 static void queue_push(Share *share, AcRequestData *rd) {
+    pthread_mutex_lock(&share->limiter_lock);
     HostSlot *h = rd->slot;
     rd->prev_waiting = h->waiting_tail;
     if (h->waiting_tail != NULL) {
@@ -1454,9 +1471,11 @@ static void queue_push(Share *share, AcRequestData *rd) {
     if (!h->ready) {
         ready_append(share, h);
     }
+    pthread_mutex_unlock(&share->limiter_lock);
 }
 
 static void queue_remove(Share *share, AcRequestData *rd) {
+    pthread_mutex_lock(&share->limiter_lock);
     HostSlot *h = rd->slot;
     if (rd->prev_waiting != NULL) {
         rd->prev_waiting->next_waiting = rd->next_waiting;
@@ -1475,6 +1494,7 @@ static void queue_remove(Share *share, AcRequestData *rd) {
     if (h->waiting_head == NULL) {
         ready_remove(share, h);
     }
+    pthread_mutex_unlock(&share->limiter_lock);
 }
 
 static void dispatch_waiting(EventLoop *loop, Share *share) {
@@ -1531,7 +1551,9 @@ static void release_request(EventLoop *loop, AcRequestData *rd) {
             multiplexed = version == CURL_HTTP_VERSION_2_0 || version == CURL_HTTP_VERSION_3;
         }
         host_update(rd->limiter, rd->slot, -1, multiplexed);
+        pthread_mutex_lock(&rd->limiter->limiter_lock);
         host_touch(rd->limiter, rd->slot);
+        pthread_mutex_unlock(&rd->limiter->limiter_lock);
         rd->slot = NULL;
         dispatch_waiting(loop, rd->limiter);
     }

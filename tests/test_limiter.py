@@ -78,6 +78,19 @@ async def test_the_default_engine_caps_a_host_at_100_connections(server):
         await asyncio.gather(*tasks)
 
 
+async def test_the_limiter_state_is_never_read_half_updated(server):
+    async with httpperf.Session() as s:
+        await s.get(server.url)
+        loop = asyncio.get_running_loop()
+        end = loop.time() + 1
+        while loop.time() < end:
+            tasks = [asyncio.create_task(s.get(server.url)) for _ in range(100)]
+            while not all(t.done() for t in tasks):
+                limiter_state(s.engine)
+                await asyncio.sleep(0)
+            await asyncio.gather(*tasks)
+
+
 async def test_requests_over_the_host_limit_wait(server):
     async with limited_session(2) as s:
         tasks = slow_requests(s, server.url, 5)
