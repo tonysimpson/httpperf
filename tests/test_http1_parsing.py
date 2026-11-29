@@ -12,6 +12,13 @@ unfolded_before_curl_8_18 = pytest.mark.xfail(
     reason="libcurl before 8.18 passes the continuation line on separately",
     strict=True,
 )
+curl_version = getattr(httpperf._httpperf, "libcurl_version_num", 0x081700)
+bare_cr_accepted_before_curl_8_21 = pytest.mark.xfail(
+    curl_version < 0x081500, reason="libcurl before 8.21 accepts a stray CR in a field", strict=True
+)
+bad_length_accepted_by_old_curl = pytest.mark.xfail(
+    curl_version < 0x081200, reason="libcurl 8.5 accepts it; 8.18 refuses it", strict=False
+)
 
 
 def chunked(wire, body):
@@ -101,6 +108,7 @@ async def test_headers_that_never_end_are_an_error(s):
     assert not isinstance(caught.value, httpperf.Timeout)
 
 
+@bad_length_accepted_by_old_curl
 async def test_a_letter_in_the_content_length_is_rejected(wire, s):
     wire.reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2x\r\n\r\nok"
     with pytest.raises(httpperf.RequestError):
@@ -113,6 +121,7 @@ async def test_a_negative_content_length_is_rejected(wire, s):
         await s.get(wire.url)
 
 
+@bare_cr_accepted_before_curl_8_21
 async def test_a_bare_cr_in_a_field_is_rejected(wire, s):
     wire.reply = b"HTTP/1.1 200 OK\r\nX-A: b\rc\r\nContent-Length: 2\r\n\r\nok"
     with pytest.raises(httpperf.RequestError):

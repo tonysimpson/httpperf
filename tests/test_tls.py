@@ -335,6 +335,11 @@ async def test_a_tls_body_without_a_length_ends_with_a_closure_alert():
     server.listener.close()
 
 
+@pytest.mark.xfail(
+    getattr(httpperf._httpperf, "libcurl_version_num", 0x081700) < 0x081200,
+    reason="libcurl 8.5 takes the cut-off body as complete; 8.18 doesn't",
+    strict=False,
+)
 async def test_a_tls_body_without_a_length_is_cut_short_without_a_closure_alert():
     server = ClosingTLSServer(False, b"HTTP/1.1 200 OK\r\n\r\nok")
     async with httpperf.Session(verify=CA) as s:
