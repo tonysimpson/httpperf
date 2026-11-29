@@ -167,6 +167,7 @@ struct Request {
     bool discard_body;
     bool fresh;
     bool close_after;
+    bool overflow_connect;
     uint64_t pool;
     int64_t idle_timeout_ns;
     int64_t timeout_ns;
@@ -239,6 +240,7 @@ struct Session {
     bool closed;
     bool own_pool;
     bool fresh;
+    bool overflow_connect;
     long idle_timeout;
     long max_connection_age;
     Limiter *limiter;
@@ -1247,6 +1249,7 @@ static void begin_request(EventLoop *loop, Request *r) {
         .body_len = r->body_len,
         .fresh_connection = r->fresh,
         .close_after = r->close_after,
+        .overflow_connect = r->overflow_connect,
         .pool = r->pool,
         .idle_timeout_ns = r->idle_timeout_ns,
         .timeout_ns = r->timeout_ns,
@@ -1991,11 +1994,11 @@ static int read_proxy(Session *self) {
 
 static PyObject *Session_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     PyObject *loop;
-    const char *connections, *tls, *http_version;
+    const char *connections, *tls, *http_version, *stream_limit = "wait";
     long idle_timeout, max_connection_age;
     int max_host_connections, max_connections;
-    if (!PyArg_ParseTuple(args, "Osssllii", &loop, &connections, &tls, &http_version, &idle_timeout,
-                          &max_connection_age, &max_host_connections, &max_connections)) {
+    if (!PyArg_ParseTuple(args, "Osssllii|s", &loop, &connections, &tls, &http_version, &idle_timeout,
+                          &max_connection_age, &max_host_connections, &max_connections, &stream_limit)) {
         return NULL;
     }
     if (loop != Py_None && !PyObject_TypeCheck(loop, &EventLoopType)) {
@@ -2046,6 +2049,7 @@ static PyObject *Session_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     self->fresh = none;
     self->idle_timeout = idle_timeout;
     self->max_connection_age = max_connection_age;
+    self->overflow_connect = strcmp(stream_limit, "connect") == 0;
     self->tls_cache = strcmp(tls, "session") == 0 ? atomic_fetch_add(&tls_caches, 1) + 1 : 0;
     self->http = strcmp(http_version, "HTTP/3") == 0   ? HX_HTTP3
                  : strcmp(http_version, "HTTP/2") == 0 ? HX_HTTP2
@@ -2637,6 +2641,7 @@ static PyObject *Session_request(Session *self, PyObject *args, PyObject *kwds) 
     r->discard_body = discard_body;
     r->fresh = self->fresh;
     r->close_after = self->fresh || self->idle_timeout == 0;
+    r->overflow_connect = self->overflow_connect;
     r->pool = (uint64_t)(uintptr_t)self->pool;
     r->idle_timeout_ns = (int64_t)self->idle_timeout * 1000000000;
     r->max_age_ns = (int64_t)self->max_connection_age * 1000000000;

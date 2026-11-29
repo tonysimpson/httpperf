@@ -243,3 +243,29 @@ async def test_the_limiter_follows_a_host_back_to_http1(h2_url):
         await httpperf.Session(verify=CA, engine=engine).get(h2_url)
         await httpperf.Session(verify=CA, engine=engine, http_version="HTTP/1.1").get(h2_url)
         assert limiter_host(engine)["multiplexed"] is False
+
+
+async def new_connections_past_the_stream_limit(url, version, stream_limit):
+    async with httpperf.Session(verify=CA, connections="session", http_version=version, stream_limit=stream_limit) as s:
+        await s.get(url)
+        responses = await get_together(s, url + "slow", 150)
+    assert all(r.status_code == 200 for r in responses)
+    return sum(r.connect_time > 0 for r in responses)
+
+
+@pytest.mark.xfail(
+    httpperf._httpperf.__name__ == "httpperf._httpperf", reason="curl opens another connection", strict=True
+)
+@pytest.mark.parametrize("version", MULTIPLEXED)
+async def test_requests_past_the_servers_stream_limit_wait_for_a_stream(h2_url, version):
+    assert await new_connections_past_the_stream_limit(h2_url, version, "wait") == 0
+
+
+@pytest.mark.parametrize("version", MULTIPLEXED)
+async def test_requests_past_the_servers_stream_limit_may_open_another_connection(h2_url, version):
+    assert await new_connections_past_the_stream_limit(h2_url, version, "connect") > 0
+
+
+def test_an_unknown_stream_limit_is_refused():
+    with pytest.raises(ValueError):
+        httpperf.Session(stream_limit="queue")

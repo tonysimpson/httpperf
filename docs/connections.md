@@ -29,6 +29,12 @@ curl matches cached tickets on the client certificate as well as the host, so se
 
 `"HTTP/2"` (default) asks for HTTP/2 over TLS and, for `https://` URLs, sets `CURLOPT_PIPEWAIT`, so requests started together wait to share one multiplexed connection rather than each opening their own. Plain `http://` stays on HTTP/1.1, without `PIPEWAIT`, since there is nothing to wait for. `"HTTP/1.1"` never uses HTTP/2. `"HTTP/3"` uses QUIC and nothing else, also with `CURLOPT_PIPEWAIT`. curl can instead race QUIC against TCP and fall back, but that opens two connections for one, so httpperf does not offer it. `Response.http_version` reports what was negotiated.
 
+### Full connections: `stream_limit`
+
+An HTTP/2 or HTTP/3 server limits how many requests can be in flight on one connection, often to 100 or 128. With `stream_limit="wait"` (default), requests over that limit wait for a stream on the same connection, as RFC 9113 and RFC 9114 ask: one connection per server. With `"connect"`, they open another connection, which spreads load over more server workers or load-balancer back ends. The wait counts as response time.
+
+The curl backend always opens another connection, since libcurl has no way to wait for a stream; it accepts both values.
+
 ### Limits
 
 Where a limit is set depends on where the connections live.
@@ -43,7 +49,7 @@ httpperf does the queueing, not curl, because curl starts its timers before a re
 
 Waiting requests queue per host, first come first served. When a connection frees up, hosts with waiting requests take turns, so under `max_total_connections` one busy host cannot starve the others, and a host that is stuck at its own limit does not slow down requests to other hosts.
 
-A host's HTTP/2 status follows its latest successful response, so a host that falls back to HTTP/1.1 is counted per request again. Failed requests leave it unchanged. httpperf counts a multiplexed host as one connection, even if curl opens a second one when the server's limit on concurrent streams is reached.
+A host's HTTP/2 status follows its latest successful response, so a host that falls back to HTTP/1.1 is counted per request again. Failed requests leave it unchanged. httpperf counts a multiplexed host as one connection, even if a second one is opened when the server's limit on concurrent streams is reached (see `stream_limit`).
 
 Time spent waiting in the queue has no limit: `timeout` starts when the request reaches curl. To bound the whole wait, use `asyncio.wait_for`, which cancels the request wherever it is.
 

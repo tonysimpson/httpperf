@@ -180,6 +180,34 @@ static void test_a_missing_page_reports_its_status(void) {
     finish_client(c);
 }
 
+static int connections_for_five_over_a_limit_of_two(bool overflow_connect) {
+    h3_server_set_max_streams(2);
+    hx_client *c = client(0);
+    int before = h3_server_connections();
+    fetch(c, get("/"));
+    outcome o[5] = {0};
+    hx_request r = get("/");
+    r.overflow_connect = overflow_connect;
+    for (int i = 0; i < 5; i++) {
+        hx_request_start(c, &r, &o[i]);
+    }
+    run(c, 5, 3000);
+    for (int i = 0; i < 5; i++) {
+        CHECK(o[i].last.error == HX_OK && o[i].status == 200);
+    }
+    finish_client(c);
+    h3_server_set_max_streams(128);
+    return h3_server_connections() - before;
+}
+
+static void test_requests_over_the_stream_limit_wait_for_the_connection(void) {
+    CHECK(connections_for_five_over_a_limit_of_two(false) == 1);
+}
+
+static void test_requests_over_the_stream_limit_may_open_another_connection(void) {
+    CHECK(connections_for_five_over_a_limit_of_two(true) > 1);
+}
+
 static void test_requests_started_together_share_one_connection(void) {
     hx_client *c = client(0);
     int before = h3_server_connections();
@@ -465,6 +493,8 @@ int main(void) {
     test_a_request_asking_for_h3_uses_it();
     test_a_missing_page_reports_its_status();
     test_requests_started_together_share_one_connection();
+    test_requests_over_the_stream_limit_wait_for_the_connection();
+    test_requests_over_the_stream_limit_may_open_another_connection();
     test_refused_requests_retry_together_on_one_new_connection();
     test_the_next_request_reuses_the_connection();
     test_a_body_bigger_than_the_read_buffer_arrives_whole();

@@ -74,6 +74,7 @@ typedef struct conn {
     size_t streams;
     struct hx_req *stream_list;
     struct hx_req *waiters;
+    struct hx_req *waiters_tail;
     struct hx_req *touched;
     struct hx_req *req;
     struct conn *prev, *next;
@@ -103,6 +104,7 @@ struct hx_req {
     bool head;
     bool decode;
     bool fresh;
+    bool overflow_connect;
     int64_t max_age;
     uint64_t pool;
     bool upload;
@@ -252,12 +254,17 @@ static void mark_dirty(conn *k) {
 }
 
 static void unwait(struct hx_req *q) {
-    struct hx_req **p = &q->waiting_on->waiters;
+    conn *k = q->waiting_on;
+    struct hx_req **p = &k->waiters, *prev = NULL;
     while (*p != NULL && *p != q) {
+        prev = *p;
         p = &(*p)->wait_next;
     }
     if (*p == q) {
         *p = q->wait_next;
+        if (k->waiters_tail == q) {
+            k->waiters_tail = prev;
+        }
     }
     q->waiting_on = NULL;
     q->wait_next = NULL;
@@ -1027,7 +1034,19 @@ static bool pending_multiplex(const conn *k) {
            (k->state == CONN_CONNECTING || k->state == CONN_TUNNEL || k->state == CONN_HANDSHAKE);
 }
 
-static conn *find_h2(hx_client *c, const char *key, const conn *avoid, bool *pending) {
+static bool multiplex_full(conn *k) {
+    if (k->closing || (k->state != CONN_BUSY && k->state != CONN_IDLE)) {
+        return false;
+    }
+    if (k->http == HX_HTTP3) {
+        return k->quic != NULL && !hx_h3_can_open(k->quic);
+    }
+    return k->http == HX_HTTP2 && k->ng != NULL && nghttp2_session_check_request_allowed(k->ng) &&
+           k->streams >= nghttp2_session_get_remote_settings(k->ng, NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS);
+}
+
+static conn *find_h2(hx_client *c, const char *key, const conn *avoid, bool *pending, bool wait_if_full) {
+    conn *full = NULL;
     for (conn *k = c->conns; k != NULL; k = k->next) {
         if (k == avoid || strcmp(k->key, key) != 0) {
             continue;
@@ -1039,8 +1058,12 @@ static conn *find_h2(hx_client *c, const char *key, const conn *avoid, bool *pen
             *pending = true;
             return k;
         }
+        if (wait_if_full && full == NULL && multiplex_full(k)) {
+            full = k;
+        }
     }
-    return NULL;
+    *pending = full != NULL;
+    return full;
 }
 
 static void start(hx_client *c, const hx_request *r, struct hx_req *q);
@@ -1112,6 +1135,7 @@ static void start(hx_client *c, const hx_request *r, struct hx_req *q) {
     q->chunked = r->upload && !r->upgrade && r->upload_size < 0;
     q->upload_left = r->upload && !r->upgrade && r->upload_size >= 0 ? r->upload_size : -1;
     q->fresh = r->fresh_connection;
+    q->overflow_connect = r->overflow_connect;
     q->close_after = r->close_after;
     q->says_close = says_close(r);
     q->port = r->port;
@@ -1179,11 +1203,16 @@ static void start(hx_client *c, const hx_request *r, struct hx_req *q) {
 static void place(hx_client *c, struct hx_req *q, const conn *avoid) {
     if ((q->h2_offer || q->h3_offer) && !q->fresh && !q->h1_required) {
         bool pending = false;
-        conn *h = find_h2(c, q->key, avoid, &pending);
+        conn *h = find_h2(c, q->key, avoid, &pending, !q->overflow_connect);
         if (h != NULL && pending) {
             q->waiting_on = h;
-            q->wait_next = h->waiters;
-            h->waiters = q;
+            q->wait_next = NULL;
+            if (h->waiters_tail != NULL) {
+                h->waiters_tail->wait_next = q;
+            } else {
+                h->waiters = q;
+            }
+            h->waiters_tail = q;
             return;
         }
         if (h != NULL) {
@@ -2276,7 +2305,7 @@ static void h3_begin(conn *k) {
 static void h3_attach(conn *k, struct hx_req *q) {
     if (!hx_h3_can_open(k->quic)) {
         q->conn = NULL;
-        place(k->client, q, k);
+        place(k->client, q, q->overflow_connect ? k : NULL);
         return;
     }
     size_t n = 0;
@@ -2404,6 +2433,28 @@ static void h3_flush(conn *k) {
     }
 }
 
+static void take_waiters(conn *k) {
+    while (k->waiters != NULL) {
+        bool ready = k->http == HX_HTTP3 ? h3_usable(k) : h2_usable(k);
+        if (!ready && !k->closing) {
+            return;
+        }
+        struct hx_req *w = k->waiters;
+        unwait(w);
+        if (!ready) {
+            place(k->client, w, k);
+            continue;
+        }
+        w->reused = true;
+        w->times[HX_T_DNS] = w->times[HX_T_CONNECT] = w->times[HX_T_TLS] = w->times[HX_T_START];
+        if (k->http == HX_HTTP3) {
+            h3_attach(k, w);
+        } else {
+            h2_attach(k, w);
+        }
+    }
+}
+
 static void process_dirty(hx_client *c) {
     while (c->dirty != NULL) {
         conn *k = c->dirty;
@@ -2411,6 +2462,9 @@ static void process_dirty(hx_client *c) {
         k->dirty = false;
         conn *outer = c->receiving;
         c->receiving = k;
+        if (k->state != CONN_CLOSED && k->waiters != NULL && multiplexed(k)) {
+            take_waiters(k);
+        }
         if (k->state != CONN_CLOSED && k->http == HX_HTTP2) {
             h2_flush(k);
         }
@@ -2843,7 +2897,7 @@ void hx_client_free(hx_client *c) {
         k->pinned = false;
         k->queued = 0;
         k->req = NULL;
-        k->waiters = NULL;
+        k->waiters = k->waiters_tail = NULL;
         conn_close(k);
     }
     for (size_t i = c->queue_pos; i < c->queue_len; i++) {

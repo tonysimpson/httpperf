@@ -113,6 +113,7 @@ All arguments are keyword-only. A session can be created anywhere, even outside 
 | `max_connection_age` | `0` | Seconds after which a connection is no longer reused, however busy it is. 0 means no limit. |
 | `max_host_connections` | `0` | Per-session cap on connections per host. Needs `connections="session"` or `"none"`. |
 | `max_connections` | `0` | Per-session cap on connections in use. Needs `connections="session"` or `"none"`. |
+| `stream_limit` | `"wait"` | What requests do when an HTTP/2 or HTTP/3 connection is at the server's stream limit. `"wait"`: wait for a stream on that connection. `"connect"`: open another connection. The curl backend always connects. |
 | `cert` | `None` | `(certfile, keyfile)` paths for a client certificate, used by every request unless the request overrides it. |
 | `timeout` | `None` | Seconds allowed for each request, from the start of the transfer to the last byte (each redirect hop separately). `None` or 0 means no limit. Cancelling the task (or `asyncio.wait_for`) also stops the transfer and frees its connection slot; on HTTP/1.1 that closes the connection, on HTTP/2 and HTTP/3 it resets only that stream. |
 | `connect_timeout` | `None` | Seconds allowed to connect, TLS included. `None` means curl's default of 300 s. |

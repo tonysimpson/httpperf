@@ -804,6 +804,7 @@ class Session:
         max_connection_age=0,
         max_host_connections=0,
         max_connections=0,
+        stream_limit="wait",
         cert=None,
         verify=True,
         timeout=None,
@@ -811,6 +812,8 @@ class Session:
         json_dumps=None,
         json_loads=None,
     ):
+        if stream_limit not in ("wait", "connect"):
+            raise ValueError("stream_limit must be 'wait' or 'connect', not %r" % (stream_limit,))
         self._engine = engine
         self._json_dumps = json_dumps or (engine._json_dumps if engine is not None else _json_dumps)
         self._json_loads = json_loads or (engine._json_loads if engine is not None else _json_loads)
@@ -829,6 +832,7 @@ class Session:
             max_connection_age,
             max_host_connections,
             max_connections,
+            stream_limit,
         )
         self._response_callback = None
 

@@ -38,6 +38,7 @@ typedef struct {
     size_t body_len;
     bool fresh_connection;
     bool close_after;
+    bool overflow_connect;
     uint64_t pool;
     int64_t idle_timeout_ns;
     int64_t timeout_ns;

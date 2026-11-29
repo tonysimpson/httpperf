@@ -2687,6 +2687,7 @@ static PyObject *Session_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     long max_connection_age = 0;
     long max_host_connections = 0;
     long max_connections = 0;
+    const char *stream_limit = "wait";
 
     static char *kwlist[] = {"loop",
                              "connections",
@@ -2696,9 +2697,11 @@ static PyObject *Session_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
                              "max_connection_age",
                              "max_host_connections",
                              "max_connections",
+                             "stream_limit",
                              NULL};
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|sssllll", kwlist, &loop, &connections, &tls, &http_version,
-                                     &idle_timeout, &max_connection_age, &max_host_connections, &max_connections)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|ssslllls", kwlist, &loop, &connections, &tls, &http_version,
+                                     &idle_timeout, &max_connection_age, &max_host_connections, &max_connections,
+                                     &stream_limit)) {
         return NULL;
     }
     if ((PyObject *)loop == Py_None) {
