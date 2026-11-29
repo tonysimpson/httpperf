@@ -43,13 +43,15 @@ static atomic_int testing;
 static atomic_long calls;
 static atomic_long fail_at;
 static atomic_bool failed;
+static atomic_bool persistent;
 
 static bool fail_now(enum fault_class class, const char *file) {
     if ((int)class != atomic_load(&testing) || strstr(file, "/src/") == NULL) {
         return false;
     }
     long n = atomic_fetch_add(&calls, 1) + 1;
-    if (n != atomic_load(&fail_at)) {
+    long at = atomic_load(&fail_at);
+    if (at == 0 || (atomic_load(&persistent) ? n < at : n != at)) {
         return false;
     }
     atomic_store(&failed, true);
@@ -62,7 +64,7 @@ static bool fail_call(const char *name, const char *file, int error) {
     if (!fail_now(SYSTEM_CALL, file)) {
         return false;
     }
-    failed_call = name;
+    failed_call = failed_call ? failed_call : name;
     errno = error;
     return true;
 }
@@ -71,7 +73,7 @@ int hx_torture_tls_fails(const char *name, const char *file) {
     if (!fail_now(TLS_CALL, file)) {
         return 0;
     }
-    failed_call = name;
+    failed_call = failed_call ? failed_call : name;
     return 1;
 }
 
@@ -79,7 +81,7 @@ int hx_torture_library_fails(const char *name, const char *file) {
     if (!fail_now(LIBRARY_CALL, file)) {
         return 0;
     }
-    failed_call = name;
+    failed_call = failed_call ? failed_call : name;
     return 1;
 }
 
@@ -145,7 +147,7 @@ static bool benign(enum fault_class class, const char *name, const char *file) {
     if (!fail_now(class, file)) {
         return false;
     }
-    failed_call = name;
+    failed_call = failed_call ? failed_call : name;
     return true;
 }
 
@@ -870,8 +872,9 @@ static bool an_h3_cancel(void) {
 static const char *class_names[] = {"allocation",   "system call",         "TLS call",
                                     "library call", "short read or write", "EAGAIN"};
 
-static void torture_class(const char *name, bool (*scenario)(void), enum fault_class class) {
+static void torture_class(const char *name, bool (*scenario)(void), enum fault_class class, bool every_later) {
     atomic_store(&testing, class);
+    atomic_store(&persistent, every_later);
     atomic_store(&fail_at, 0);
     atomic_store(&calls, 0);
     atomic_store(&failed, false);
@@ -886,28 +889,34 @@ static void torture_class(const char *name, bool (*scenario)(void), enum fault_c
         atomic_store(&calls, 0);
         atomic_store(&fail_at, n);
         atomic_store(&failed, false);
+        failed_call = NULL;
         problem = NULL;
         if (!scenario()) {
-            printf("FAILED %s, %s %ld of %ld (%s) failing: %s\n", name, class_names[class], n, total,
-                   class == ALLOCATION ? "malloc" : failed_call, problem ? problem : "?");
+            printf("FAILED %s, %s %ld of %ld (%s)%s failing: %s\n", name, class_names[class], n, total,
+                   class == ALLOCATION ? "malloc" : failed_call, every_later ? " and every later one" : "",
+                   problem ? problem : "?");
             failures++;
         }
         if (__lsan_do_recoverable_leak_check()) {
-            printf("FAILED %s, %s %ld of %ld failing: a leak\n", name, class_names[class], n, total);
+            printf("FAILED %s, %s %ld of %ld%s failing: a leak\n", name, class_names[class], n, total,
+                   every_later ? " and every later one" : "");
             failures++;
         }
     }
     atomic_store(&fail_at, 0);
-    printf("%s: %s, %ld points, each failed in turn\n", name, class_names[class], total);
+    printf("%s: %s, %ld points, %s\n", name, class_names[class], total,
+           every_later ? "each failed with every later one" : "each failed in turn");
 }
 
 static void torture(const char *name, bool (*scenario)(void)) {
-    torture_class(name, scenario, ALLOCATION);
-    torture_class(name, scenario, SYSTEM_CALL);
-    torture_class(name, scenario, TLS_CALL);
-    torture_class(name, scenario, LIBRARY_CALL);
-    torture_class(name, scenario, SHORT_IO);
-    torture_class(name, scenario, WOULD_BLOCK);
+    for (int every_later = 0; every_later <= 1; every_later++) {
+        torture_class(name, scenario, ALLOCATION, every_later);
+        torture_class(name, scenario, SYSTEM_CALL, every_later);
+        torture_class(name, scenario, TLS_CALL, every_later);
+        torture_class(name, scenario, LIBRARY_CALL, every_later);
+    }
+    torture_class(name, scenario, SHORT_IO, false);
+    torture_class(name, scenario, WOULD_BLOCK, false);
 }
 
 int main(void) {
