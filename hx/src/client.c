@@ -270,6 +270,21 @@ static void unwait(struct hx_req *q) {
     q->wait_next = NULL;
 }
 
+static void take_waiters(conn *k);
+
+static void attach_waiters(conn *k) {
+    take_waiters(k);
+    struct hx_req *w = k->waiters;
+    while (w != NULL) {
+        struct hx_req *next = w->wait_next;
+        if (w->overflow_connect) {
+            unwait(w);
+            place(k->client, w, k);
+        }
+        w = next;
+    }
+}
+
 static void h2_detach(conn *k, struct hx_req *q) {
     if (q->unconsumed > 0 && k->http == HX_HTTP3) {
         hx_h3_consume_connection(k->quic, q->unconsumed);
@@ -1018,9 +1033,13 @@ static void h2_attach(conn *k, struct hx_req *q);
 static void h2_start(conn *k);
 static void h3_attach(conn *k, struct hx_req *q);
 
+static bool below_cap(const conn *k) {
+    return k->client->cfg.max_streams == 0 || k->streams < k->client->cfg.max_streams;
+}
+
 static bool h3_usable(conn *k) {
     return k->http == HX_HTTP3 && k->quic != NULL && !k->closing && (k->state == CONN_BUSY || k->state == CONN_IDLE) &&
-           hx_h3_can_open(k->quic);
+           hx_h3_can_open(k->quic) && below_cap(k);
 }
 
 static bool pending_multiplex(const conn *k) {
@@ -1039,10 +1058,11 @@ static bool multiplex_full(conn *k) {
         return false;
     }
     if (k->http == HX_HTTP3) {
-        return k->quic != NULL && !hx_h3_can_open(k->quic);
+        return k->quic != NULL && (!hx_h3_can_open(k->quic) || !below_cap(k));
     }
     return k->http == HX_HTTP2 && k->ng != NULL && nghttp2_session_check_request_allowed(k->ng) &&
-           k->streams >= nghttp2_session_get_remote_settings(k->ng, NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS);
+           (k->streams >= nghttp2_session_get_remote_settings(k->ng, NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS) ||
+            !below_cap(k));
 }
 
 static conn *find_h2(hx_client *c, const char *key, const conn *avoid, bool *pending, bool wait_if_full) {
@@ -2113,20 +2133,15 @@ static void h2_start(conn *k) {
     k->state = CONN_BUSY;
     watch(k, HX_READ);
     h2_attach(k, q);
-    while (k->waiters != NULL) {
-        struct hx_req *w = k->waiters;
-        unwait(w);
-        w->reused = true;
-        w->times[HX_T_DNS] = w->times[HX_T_CONNECT] = w->times[HX_T_TLS] = w->times[HX_T_START];
-        h2_attach(k, w);
-    }
+    attach_waiters(k);
     mark_dirty(k);
 }
 
 static bool h2_usable(conn *k) {
     return k->http == HX_HTTP2 && k->ng != NULL && !k->closing && (k->state == CONN_BUSY || k->state == CONN_IDLE) &&
            nghttp2_session_check_request_allowed(k->ng) &&
-           k->streams < nghttp2_session_get_remote_settings(k->ng, NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS);
+           k->streams < nghttp2_session_get_remote_settings(k->ng, NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS) &&
+           below_cap(k);
 }
 
 static void h2_receive(conn *k, ssize_t n) {
@@ -2350,13 +2365,7 @@ static void h3_start(conn *k) {
         q->times[HX_T_CONNECT] = q->times[HX_T_TLS] = now(c);
         h3_attach(k, q);
     }
-    while (k->waiters != NULL) {
-        struct hx_req *w = k->waiters;
-        unwait(w);
-        w->reused = true;
-        w->times[HX_T_DNS] = w->times[HX_T_CONNECT] = w->times[HX_T_TLS] = w->times[HX_T_START];
-        h3_attach(k, w);
-    }
+    attach_waiters(k);
     mark_dirty(k);
 }
 

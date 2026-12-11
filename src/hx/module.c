@@ -1365,9 +1365,13 @@ static PyObject *stats_dict(Stats *s, PyObject *open) {
 }
 
 static PyObject *EventLoop_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
-    int max_host_connections, max_total_connections, max_idle_connections, buffer_size, host_stats;
-    if (!PyArg_ParseTuple(args, "iiiip", &max_host_connections, &max_total_connections, &max_idle_connections,
-                          &buffer_size, &host_stats)) {
+    int max_host_connections, max_total_connections, max_idle_connections, buffer_size, host_stats, max_streams = 0;
+    if (!PyArg_ParseTuple(args, "iiiip|i", &max_host_connections, &max_total_connections, &max_idle_connections,
+                          &buffer_size, &host_stats, &max_streams)) {
+        return NULL;
+    }
+    if (max_streams < 0) {
+        PyErr_SetString(PyExc_ValueError, "max_streams_per_connection must not be negative");
         return NULL;
     }
     if (buffer_size < 1024 || buffer_size > 10 * 1024 * 1024) {
@@ -1392,7 +1396,8 @@ static PyObject *EventLoop_new(PyTypeObject *type, PyObject *args, PyObject *kwd
     pthread_mutex_init(&self->hosts.lock, NULL);
     self->buffer_size = buffer_size > 0 ? (size_t)buffer_size : 16384;
     pthread_mutex_init(&self->lock, NULL);
-    hx_config cfg = {.max_idle = (size_t)max_idle_connections, .read_size = self->buffer_size};
+    hx_config cfg = {
+        .max_idle = (size_t)max_idle_connections, .read_size = self->buffer_size, .max_streams = (size_t)max_streams};
     if (max_host_connections || max_total_connections) {
         self->limiter = limiter_new(max_host_connections, max_total_connections);
         if (self->limiter == NULL) {

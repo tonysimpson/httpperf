@@ -125,7 +125,7 @@ Proxies come from the environment, as curl reads them: `http_proxy` (not `HTTP_P
 
 Cookies always belong to the session, whatever the connection settings.
 
-### `Engine(*, max_host_connections=100, max_total_connections=0, max_idle_connections=1000, buffer_size=16384, host_stats=False, json_dumps=..., json_loads=...)`
+### `Engine(*, max_host_connections=100, max_total_connections=0, max_idle_connections=1000, max_streams_per_connection=0, buffer_size=16384, host_stats=False, json_dumps=..., json_loads=...)`
 
 What sessions share: the curl thread, the shared connection pool, the TLS session cache and the limits. Most programs never create one. Create one to set limits, or to keep groups of sessions in separate pools, and pass it to `Session(engine=...)`.
 
@@ -134,6 +134,7 @@ What sessions share: the curl thread, the shared connection pool, the TLS sessio
 | `max_host_connections` | Cap on connections per host for the engine's sessions that use the shared pool or no pool. 100 by default, so a burst of requests to one host waits for connections instead of opening one each; 0 means no limit. httpperf queues requests above it and reports the wait as `queue_time`. |
 | `max_total_connections` | Cap on all connections for the same sessions. 0 means no limit. |
 | `max_idle_connections` | How many connections each pool keeps (the shared pool, and each session's own pool). Must be at least 1. |
+| `max_streams_per_connection` | Cap on requests in flight on one HTTP/2 or HTTP/3 connection, below the server's own limit. 0 means the server's limit (the curl backend also stops at 100, curl's default). Requests over it follow the session's `stream_limit`. See [Full connections](docs/connections.md#full-connections-stream_limit). |
 | `buffer_size` | Bytes curl reads from a connection at a time, from 1024 to 10 MB. The default, curl's own, suits many small responses. For large downloads 256 KB is much faster (here 14 to 23 GB/s with `discard_body`, 10 to 15 GB/s streamed), but each transfer in flight has its own buffer, so it costs memory at high connection counts. |
 | `host_stats` | `True` keeps counts for each host, read with `engine.host_stats()`. See [Statistics](#statistics). |
 | `json_dumps`, `json_loads` | The JSON functions for the engine's sessions, unless a session sets its own. The defaults use the standard library: compact output, and bodies decoded as UTF-8. See [JSON](#json). |

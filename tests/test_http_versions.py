@@ -266,6 +266,20 @@ async def test_requests_past_the_servers_stream_limit_may_open_another_connectio
     assert await new_connections_past_the_stream_limit(h2_url, version, "connect") > 0
 
 
+@pytest.mark.parametrize("version", MULTIPLEXED)
+async def test_a_stream_cap_below_the_servers_opens_more_connections(h2_url, version):
+    async with httpperf.Engine(max_streams_per_connection=5) as engine:
+        s = httpperf.Session(verify=CA, engine=engine, http_version=version, stream_limit="connect")
+        await s.get(h2_url)
+        responses = await get_together(s, h2_url + "slow", 20)
+    assert sum(r.connect_time > 0 for r in responses) >= 3
+
+
+def test_a_negative_stream_cap_is_refused():
+    with pytest.raises(ValueError):
+        httpperf.Engine(max_streams_per_connection=-1)
+
+
 def test_an_unknown_stream_limit_is_refused():
     with pytest.raises(ValueError):
         httpperf.Session(stream_limit="queue")

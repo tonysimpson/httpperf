@@ -22,6 +22,7 @@ typedef struct {
     int64_t idle_timeout_ns;
     size_t read_size;
     int64_t dns_ttl_ns;
+    size_t max_streams;
 } hx_config;
 
 typedef enum { HX_HTTP1 = 0, HX_HTTP2, HX_HTTP3 } hx_http;

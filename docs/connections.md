@@ -35,6 +35,8 @@ An HTTP/2 or HTTP/3 server limits how many requests can be in flight on one conn
 
 The curl backend always opens another connection, since libcurl has no way to wait for a stream; it accepts both values.
 
+`Engine(max_streams_per_connection=N)` sets a lower limit of the client's own, and requests over it follow `stream_limit` in the same way. Most clients use the server's limit, so the default leaves it there. A lower cap with `stream_limit="connect"` shows what fewer requests per connection would change, for example how far one lost packet on a busy HTTP/2 connection holds up the others, without changing the server.
+
 ### Limits
 
 Where a limit is set depends on where the connections live.

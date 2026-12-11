@@ -2220,10 +2220,20 @@ static PyObject *EventLoop_new(PyTypeObject *type, PyObject *args, PyObject *kwd
     long max_idle_connections = 1000;
     long buffer_size = CURL_MAX_WRITE_SIZE;
     int host_stats = 0;
-    static char *kwlist[] = {
-        "max_host_connections", "max_total_connections", "max_idle_connections", "buffer_size", "host_stats", NULL};
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|llllp", kwlist, &max_host_connections, &max_total_connections,
-                                     &max_idle_connections, &buffer_size, &host_stats)) {
+    long max_streams = 0;
+    static char *kwlist[] = {"max_host_connections",
+                             "max_total_connections",
+                             "max_idle_connections",
+                             "buffer_size",
+                             "host_stats",
+                             "max_streams_per_connection",
+                             NULL};
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|llllpl", kwlist, &max_host_connections, &max_total_connections,
+                                     &max_idle_connections, &buffer_size, &host_stats, &max_streams)) {
+        return NULL;
+    }
+    if (max_streams < 0) {
+        PyErr_SetString(PyExc_ValueError, "max_streams_per_connection must not be negative");
         return NULL;
     }
     if (buffer_size < 1024 || buffer_size > CURL_MAX_READ_SIZE) {
@@ -2281,6 +2291,9 @@ static PyObject *EventLoop_new(PyTypeObject *type, PyObject *args, PyObject *kwd
         goto error;
     }
     curl_multi_setopt(self->multi, CURLMOPT_MAXCONNECTS, max_idle_connections);
+    if (max_streams > 0) {
+        curl_multi_setopt(self->multi, CURLMOPT_MAX_CONCURRENT_STREAMS, max_streams);
+    }
     if (max_host_connections || max_total_connections) {
         self->limiter = share_new(false, false, max_host_connections, max_total_connections);
         if (self->limiter == NULL) {

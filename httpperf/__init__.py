@@ -1104,6 +1104,7 @@ class Engine:
         max_host_connections=100,
         max_total_connections=0,
         max_idle_connections=1000,
+        max_streams_per_connection=0,
         buffer_size=16384,
         host_stats=False,
         json_dumps=_json_dumps,
@@ -1114,7 +1115,12 @@ class Engine:
         self._loop = _no_loop
         self._lock = threading.Lock()
         self._ae_loop = _httpperf.EventLoop(
-            max_host_connections, max_total_connections, max_idle_connections, buffer_size, host_stats
+            max_host_connections,
+            max_total_connections,
+            max_idle_connections,
+            buffer_size,
+            host_stats,
+            max_streams_per_connection,
         )
         self._closed = False
         self._thread = threading.Thread(target=self._ae_loop.main, name="httpperf-engine", daemon=True)
