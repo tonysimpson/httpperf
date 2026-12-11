@@ -20,6 +20,15 @@ async def get_together(session, url, requests):
     await asyncio.gather(*(session.get(url) for _ in range(requests)))
 
 
+async def in_flight_together(session, server, requests):
+    started = len(server.started) + requests
+    tasks = [asyncio.create_task(session.get(server.url + "/slow")) for _ in range(requests)]
+    await until(lambda: len(server.started) == started)
+    server.release.set()
+    await asyncio.gather(*tasks)
+    server.release.clear()
+
+
 def test_a_new_session_has_counted_nothing():
     stats = httpperf.Session().stats()
     assert [name for name, value in stats.items() if value] == ["http_versions"]
@@ -83,20 +92,22 @@ async def test_a_shared_pool_session_has_no_connection_count(server):
 
 async def test_an_own_pool_session_counts_its_open_connections(server):
     async with httpperf.Session(connections="session") as s:
-        await get_together(s, server.url, 3)
+        await in_flight_together(s, server, 3)
         assert s.stats()["connections_open"] == 3
 
 
 async def test_the_engine_counts_open_connections_in_every_pool(server):
     async with httpperf.Engine() as engine:
-        await get_together(httpperf.Session(engine=engine, connections="shared"), server.url, 2)
-        await get_together(httpperf.Session(engine=engine, connections="session"), server.url, 2)
+        shared = httpperf.Session(engine=engine, connections="shared")
+        own = httpperf.Session(engine=engine, connections="session")
+        await in_flight_together(shared, server, 2)
+        await in_flight_together(own, server, 2)
         assert engine.stats()["connections_open"] == 4
 
 
 async def test_closing_a_session_closes_its_connections(server):
     async with httpperf.Engine() as engine:
         s = httpperf.Session(engine=engine, connections="session")
-        await get_together(s, server.url, 3)
+        await in_flight_together(s, server, 3)
         s.close()
         assert await until(lambda: engine.stats()["connections_open"] == 0)
