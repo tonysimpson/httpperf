@@ -21,5 +21,5 @@ async def main():
 
 
 asyncio.run(main())
-if _backend.name == "curl":
-    subprocess.run([sys.executable, __file__], env={**os.environ, "HTTPPERF_BACKEND": "hx"}, check=True)
+if _backend.name == "hx":
+    subprocess.run([sys.executable, __file__], env={**os.environ, "HTTPPERF_BACKEND": "curl"}, check=True)

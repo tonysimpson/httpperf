@@ -9,12 +9,17 @@ from httpperf import _backend
 
 def backend_in_subprocess(name):
     code = "import httpperf._backend as b; print(b.name, b.ext.__name__)"
-    return subprocess.run([sys.executable, "-c", code], env={"HTTPPERF_BACKEND": name}, capture_output=True, text=True)
+    env = {} if name is None else {"HTTPPERF_BACKEND": name}
+    return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
 
 
 @pytest.mark.parametrize("name, module", [("curl", "httpperf._httpperf"), ("hx", "httpperf._httpperf_hx")])
 def test_the_backend_comes_from_the_environment(name, module):
     assert backend_in_subprocess(name).stdout.split() == [name, module]
+
+
+def test_hx_is_the_default_backend():
+    assert backend_in_subprocess(None).stdout.split() == ["hx", "httpperf._httpperf_hx"]
 
 
 def test_an_unknown_backend_is_an_error():

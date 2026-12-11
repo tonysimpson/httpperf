@@ -80,7 +80,7 @@ coverage: $(DEPS_BUILT) | $(UV)
 		DEPS_LDFLAGS="$(DEPS_LDFLAGS)" sh tools/coverage.sh
 
 test: $(INSTALLED)
-	$(PYTHON) -m pytest
+	HTTPPERF_BACKEND=curl $(PYTHON) -m pytest
 	HTTPPERF_BACKEND=hx $(PYTHON) -m pytest -q
 
 ci-local:

@@ -31,7 +31,7 @@ if [ "${1:-}" = "--one" ]; then
             if [ -n "$HX_HTTP3" ]; then
                 HTTPPERF_BACKEND=hx .venv/bin/python -c "import httpperf; httpperf.Session(http_version=\"HTTP/3\")"
             fi
-            .venv/bin/python -m pytest -p no:cacheprovider $PYTEST_ARGS
+            HTTPPERF_BACKEND=curl .venv/bin/python -m pytest -p no:cacheprovider $PYTEST_ARGS
         ' > "$LOGS/$2.log" 2>&1; then
         echo "$2: $(tail -n 1 "$LOGS/$2.log" | tr -d '=')"
     else
