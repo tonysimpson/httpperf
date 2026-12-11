@@ -38,6 +38,7 @@ enum {
     E_PEER_FAILED_VERIFICATION = 60,
     E_BAD_CONTENT_ENCODING = 61,
     E_SSL_CACERT_BADFILE = 77,
+    E_PROXY = 97,
 };
 
 typedef struct {
@@ -59,8 +60,9 @@ typedef struct {
 } HostTable;
 
 typedef struct {
-    char *host, *auth;
+    char *host, *auth, *user, *password;
     uint16_t port;
+    hx_proxy type;
     bool set, unsupported;
 } Proxy;
 
@@ -158,8 +160,9 @@ struct Request {
     char *target;
     char *method;
     uint16_t port;
-    char *proxy_host, *proxy_auth;
+    char *proxy_host, *proxy_auth, *proxy_user, *proxy_password;
     uint16_t proxy_port;
+    hx_proxy proxy_type;
     char **headers;
     size_t header_count;
     char *body;
@@ -326,6 +329,8 @@ static void request_free(Request *r) {
     free(r->authority);
     free(r->proxy_host);
     free(r->proxy_auth);
+    free(r->proxy_user);
+    free(r->proxy_password);
     free(r->ca_file);
     free(r->ca_path);
     free(r->ca_pem);
@@ -1234,13 +1239,17 @@ static void add_cookie_header(Request *r) {
 
 static void begin_request(EventLoop *loop, Request *r) {
     add_cookie_header(r);
+    bool forwarded = r->proxy_host != NULL && !r->tls && r->proxy_type == HX_PROXY_HTTP;
     hx_request q = {
         .method = r->method,
-        .host = r->proxy_host != NULL && !r->tls ? r->proxy_host : r->host,
-        .port = r->proxy_host != NULL && !r->tls ? r->proxy_port : r->port,
-        .proxy_host = r->tls ? r->proxy_host : NULL,
+        .host = forwarded ? r->proxy_host : r->host,
+        .port = forwarded ? r->proxy_port : r->port,
+        .proxy_host = forwarded ? NULL : r->proxy_host,
         .proxy_port = r->proxy_port,
         .proxy_auth = r->proxy_auth,
+        .proxy_type = r->proxy_type,
+        .proxy_user = r->proxy_user,
+        .proxy_password = r->proxy_password,
         .authority = r->authority,
         .target = r->target,
         .headers = (const char *const *)r->headers,
@@ -1638,6 +1647,8 @@ static int error_code(hx_error e) {
         return E_SSL_CACERT_BADFILE;
     case HX_ERR_TUNNEL:
         return E_RECV_ERROR;
+    case HX_ERR_SOCKS:
+        return E_PROXY;
     }
     return E_RECV_ERROR;
 }
@@ -1692,6 +1703,13 @@ static void error_text(const Request *r, char *message, size_t size) {
             snprintf(message, size, "CONNECT tunnel failed, response %d", e->sys_errno);
         } else {
             snprintf(message, size, "Proxy CONNECT aborted");
+        }
+        break;
+    case HX_ERR_SOCKS:
+        if (e->sys_errno != 0) {
+            snprintf(message, size, "SOCKS5 proxy refused the connection to %s, reply %d", r->host, e->sys_errno);
+        } else {
+            snprintf(message, size, "SOCKS5 handshake with the proxy failed");
         }
         break;
     case HX_ERR_TLS_CA:
@@ -1939,9 +1957,17 @@ static int parse_proxy(Proxy *proxy, char *url) {
         return 0;
     }
     proxy->set = true;
-    char *full = strstr(url, "://") != NULL ? strdup(url) : NULL;
-    if (full == NULL && (full = malloc(strlen(url) + 8)) != NULL) {
-        sprintf(full, "http://%s", url);
+    const char *rest = url;
+    if (strncasecmp(url, "socks5h://", 10) == 0) {
+        proxy->type = HX_PROXY_SOCKS5H;
+        rest = url + 10;
+    } else if (strncasecmp(url, "socks5://", 9) == 0) {
+        proxy->type = HX_PROXY_SOCKS5;
+        rest = url + 9;
+    }
+    char *full = rest == url && strstr(url, "://") != NULL ? strdup(url) : NULL;
+    if (full == NULL && (full = malloc(strlen(rest) + 8)) != NULL) {
+        sprintf(full, "http://%s", rest);
     }
     free(url);
     Request p = {0};
@@ -1956,7 +1982,11 @@ static int parse_proxy(Proxy *proxy, char *url) {
         proxy->host = p.host;
         p.host = NULL;
         proxy->port = explicit_port ? p.port : 1080;
-        if (user != NULL) {
+        if (user != NULL && proxy->type != HX_PROXY_HTTP) {
+            proxy->user = user;
+            proxy->password = password;
+            user = password = NULL;
+        } else if (user != NULL) {
             char *header = basic_auth(user, password != NULL ? password : "");
             proxy->auth = header != NULL ? malloc(strlen(header) + 7) : NULL;
             if (proxy->auth != NULL) {
@@ -1980,6 +2010,8 @@ static int parse_proxy(Proxy *proxy, char *url) {
 static void proxy_free(Proxy *proxy) {
     free(proxy->host);
     free(proxy->auth);
+    free(proxy->user);
+    free(proxy->password);
 }
 
 static int read_proxy(Session *self) {
@@ -2391,8 +2423,16 @@ static int use_proxy(Session *self, Request *r) {
     }
     r->proxy_host = strdup(proxy->host);
     r->proxy_port = proxy->port;
+    r->proxy_type = proxy->type;
     if (r->proxy_host == NULL) {
         return -1;
+    }
+    if (proxy->type != HX_PROXY_HTTP) {
+        r->proxy_user = proxy->user != NULL ? strdup(proxy->user) : NULL;
+        r->proxy_password = proxy->password != NULL ? strdup(proxy->password) : NULL;
+        return (proxy->user != NULL && r->proxy_user == NULL) || (proxy->password != NULL && r->proxy_password == NULL)
+                   ? -1
+                   : 0;
     }
     if (r->tls) {
         r->proxy_auth = proxy->auth != NULL ? strdup(proxy->auth) : NULL;

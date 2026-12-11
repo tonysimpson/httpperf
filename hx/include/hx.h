@@ -27,6 +27,8 @@ typedef struct {
 
 typedef enum { HX_HTTP1 = 0, HX_HTTP2, HX_HTTP3 } hx_http;
 
+typedef enum { HX_PROXY_HTTP = 0, HX_PROXY_SOCKS5, HX_PROXY_SOCKS5H } hx_proxy;
+
 typedef struct {
     const char *method;
     const char *host;
@@ -62,6 +64,9 @@ typedef struct {
     const char *proxy_host;
     uint16_t proxy_port;
     const char *proxy_auth;
+    hx_proxy proxy_type;
+    const char *proxy_user;
+    const char *proxy_password;
 } hx_request;
 
 typedef enum { HX_EV_HEADERS = 1, HX_EV_BODY, HX_EV_DONE, HX_EV_SEND_READY } hx_event_type;
@@ -85,6 +90,7 @@ typedef enum {
     HX_ERR_TLS_CA,
     HX_ERR_TUNNEL,
     HX_ERR_CONNECT_TIMEOUT,
+    HX_ERR_SOCKS,
 } hx_error;
 
 enum {

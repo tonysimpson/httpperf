@@ -286,17 +286,95 @@ static void *serve_one(void *arg) {
     return NULL;
 }
 
-static void *server(void *arg) {
-    int listener = (int)(intptr_t)arg;
+static int socks_port;
+
+static bool read_all(int fd, unsigned char *buf, size_t len) {
+    for (size_t got = 0; got < len;) {
+        ssize_t n = recv(fd, buf + got, len - got, 0);
+        if (n <= 0) {
+            return false;
+        }
+        got += (size_t)n;
+    }
+    return true;
+}
+
+static bool socks_handshake(int fd) {
+    unsigned char b[300];
+    if (!read_all(fd, b, 2) || !read_all(fd, b + 2, b[1])) {
+        return false;
+    }
+    bool login = memchr(b + 2, 2, b[1]) != NULL;
+    reply(fd, login ? "\x05\x02" : "\x05\x00", 2);
+    if (login && (!read_all(fd, b, 2) || !read_all(fd, b + 2, b[1] + 1u) || !read_all(fd, b + 3 + b[1], b[2 + b[1]]))) {
+        return false;
+    }
+    if (login) {
+        reply(fd, "\x01\x00", 2);
+    }
+    if (!read_all(fd, b, 4)) {
+        return false;
+    }
+    size_t rest = b[3] == 1 ? 6 : b[3] == 4 ? 18 : 0;
+    if (b[3] == 3 && read_all(fd, b + 4, 1)) {
+        rest = b[4] + 2u;
+    }
+    if (rest == 0 || !read_all(fd, b + 5, rest)) {
+        return false;
+    }
+    reply(fd, "\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00", 10);
+    return true;
+}
+
+static void *serve_socks(void *arg) {
+    int fd = (int)(intptr_t)arg;
+    if (!socks_handshake(fd)) {
+        close(fd);
+        return NULL;
+    }
+    return serve_one(arg);
+}
+
+static void accept_loop(int listener, void *(*handler)(void *)) {
     for (;;) {
         int fd = accept(listener, NULL, NULL);
         if (fd < 0) {
-            return NULL;
+            return;
         }
         pthread_t t;
-        pthread_create(&t, NULL, serve_one, (void *)(intptr_t)fd);
+        pthread_create(&t, NULL, handler, (void *)(intptr_t)fd);
         pthread_detach(t);
     }
+}
+
+static void *server(void *arg) {
+    accept_loop((int)(intptr_t)arg, serve_one);
+    return NULL;
+}
+
+static void *socks_server(void *arg) {
+    accept_loop((int)(intptr_t)arg, serve_socks);
+    return NULL;
+}
+
+static int listen_with_port(int *port) {
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    bind(listener, (struct sockaddr *)&addr, sizeof(addr));
+    listen(listener, 64);
+    socklen_t len = sizeof(addr);
+    getsockname(listener, (struct sockaddr *)&addr, &len);
+    *port = ntohs(addr.sin_port);
+    return listener;
+}
+
+static void start_socks_server(void) {
+    int listener = listen_with_port(&socks_port);
+    pthread_t t;
+    pthread_create(&t, NULL, socks_server, (void *)(intptr_t)listener);
+    pthread_detach(t);
 }
 
 static void start_server(void) {
@@ -747,6 +825,34 @@ static bool a_lookup(void) {
     return one_request(&r, "ok");
 }
 
+static bool a_socks5_get(void) {
+    hx_request r = get("/");
+    r.proxy_host = "127.0.0.1";
+    r.proxy_port = (uint16_t)socks_port;
+    r.proxy_type = HX_PROXY_SOCKS5H;
+    return one_request(&r, "ok");
+}
+
+static bool a_socks5_lookup(void) {
+    hx_request r = get("/");
+    r.host = "localhost";
+    r.proxy_host = "127.0.0.1";
+    r.proxy_port = (uint16_t)socks_port;
+    r.proxy_type = HX_PROXY_SOCKS5;
+    return one_request(&r, "ok");
+}
+
+static bool a_socks5_login(void) {
+    hx_request r = get("/");
+    r.host = "localhost";
+    r.proxy_host = "127.0.0.1";
+    r.proxy_port = (uint16_t)socks_port;
+    r.proxy_type = HX_PROXY_SOCKS5H;
+    r.proxy_user = "user";
+    r.proxy_password = "pw";
+    return one_request(&r, "ok");
+}
+
 static bool a_chunked_response(void) {
     hx_request r = get("/chunked");
     return one_request(&r, "hello");
@@ -922,8 +1028,12 @@ static void torture(const char *name, bool (*scenario)(void)) {
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     start_server();
+    start_socks_server();
     torture("a GET", a_get);
     torture("a lookup", a_lookup);
+    torture("a SOCKS5 GET", a_socks5_get);
+    torture("a SOCKS5 lookup", a_socks5_lookup);
+    torture("a SOCKS5 login", a_socks5_login);
     torture("a chunked response", a_chunked_response);
     torture("a decoded body", a_decoded_body);
     torture("a body", a_body);

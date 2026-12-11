@@ -61,6 +61,7 @@ typedef struct conn {
     char session_key[320];
     const char *tls_detail;
     size_t tunnel_len;
+    int socks_step;
     bool may_h2;
     bool h1_required;
     bool raw;
@@ -135,6 +136,11 @@ struct hx_req {
     char proxy_host[256];
     uint16_t proxy_port;
     char *proxy_auth;
+    hx_proxy proxy_type;
+    char *socks_login;
+    size_t socks_login_len;
+    struct sockaddr_storage socks_addr;
+    bool socks_resolved;
     int64_t connect_timeout;
     bool upgrade;
     bool h2_offer;
@@ -234,6 +240,7 @@ static void req_free(struct hx_req *q) {
     }
     hx_buf_free(&q->dec_out);
     free(q->proxy_auth);
+    free(q->socks_login);
     free(q);
 }
 
@@ -328,6 +335,44 @@ static void requeue(conn *k, struct hx_req *q) {
 static const char *target_host(const struct hx_req *q) { return q->proxy_host[0] ? q->proxy_host : q->host; }
 
 static uint16_t target_port(const struct hx_req *q) { return q->proxy_host[0] ? q->proxy_port : q->port; }
+
+static bool socks_needs_address(const struct hx_req *q) {
+    unsigned char addr[16];
+    return q->proxy_host[0] && q->proxy_type == HX_PROXY_SOCKS5 && !q->socks_resolved &&
+           inet_pton(AF_INET, q->host, addr) != 1 && inet_pton(AF_INET6, q->host, addr) != 1;
+}
+
+static const char *lookup_host(const struct hx_req *q) { return socks_needs_address(q) ? q->host : target_host(q); }
+
+static uint16_t lookup_port(const struct hx_req *q) { return socks_needs_address(q) ? q->port : target_port(q); }
+
+static hx_error set_proxy(struct hx_req *q, const hx_request *r) {
+    snprintf(q->proxy_host, sizeof(q->proxy_host), "%s", r->proxy_host);
+    q->proxy_port = r->proxy_port;
+    q->proxy_type = r->proxy_type;
+    if (r->proxy_auth != NULL && (q->proxy_auth = strdup(r->proxy_auth)) == NULL) {
+        return HX_ERR_NOMEM;
+    }
+    if (r->proxy_type == HX_PROXY_HTTP || r->proxy_user == NULL) {
+        return HX_OK;
+    }
+    const char *password = r->proxy_password != NULL ? r->proxy_password : "";
+    size_t ul = strlen(r->proxy_user), pl = strlen(password);
+    if (ul == 0 || ul > 255 || pl > 255) {
+        return HX_ERR_INVALID;
+    }
+    q->socks_login = malloc(ul + pl + 3);
+    if (q->socks_login == NULL) {
+        return HX_ERR_NOMEM;
+    }
+    q->socks_login[0] = 1;
+    q->socks_login[1] = (char)ul;
+    memcpy(q->socks_login + 2, r->proxy_user, ul);
+    q->socks_login[2 + ul] = (char)pl;
+    memcpy(q->socks_login + 3 + ul, password, pl);
+    q->socks_login_len = ul + pl + 3;
+    return HX_OK;
+}
 
 static void watch(conn *k, int events) {
     if (k->watching != events) {
@@ -896,7 +941,15 @@ static conn *conn_open(hx_client *c, struct hx_req *q, const struct addrinfo *ai
 
 static void h3_begin(conn *k);
 
+static void connect_new(hx_client *c, struct hx_req *q);
+
 static void open_for(hx_client *c, struct hx_req *q, const struct addrinfo *ai) {
+    if (socks_needs_address(q)) {
+        memcpy(&q->socks_addr, ai->ai_addr, ai->ai_addrlen);
+        q->socks_resolved = true;
+        connect_new(c, q);
+        return;
+    }
     q->times[HX_T_DNS] = now(c);
     hx_error error = HX_OK;
     int sys_errno = 0;
@@ -910,7 +963,7 @@ static void open_for(hx_client *c, struct hx_req *q, const struct addrinfo *ai) 
 
 static void resolve(hx_client *c, struct hx_req *q) {
     char key[264];
-    snprintf(key, sizeof(key), "%s:%u", target_host(q), target_port(q));
+    snprintf(key, sizeof(key), "%s:%u", lookup_host(q), lookup_port(q));
     int64_t t = now(c);
     for (cached **p = &c->cache; *p != NULL;) {
         cached *e = *p;
@@ -940,7 +993,7 @@ static void resolve(hx_client *c, struct hx_req *q) {
             c->io.watch(c->io.ctx, hx_dns_fd(c->dns), HX_READ);
         }
         l = calloc(1, sizeof(lookup));
-        if (l == NULL || hx_dns_lookup(c->dns, target_host(q), target_port(q), c->next_lookup_id + 1) == -1) {
+        if (l == NULL || hx_dns_lookup(c->dns, lookup_host(q), lookup_port(q), c->next_lookup_id + 1) == -1) {
             free(l);
             finish(q, HX_ERR_NOMEM, 0, false);
             return;
@@ -1174,13 +1227,12 @@ static void start(hx_client *c, const hx_request *r, struct hx_req *q) {
             return;
         }
         q->tls_cache = r->tls_cache;
-        if (r->proxy_host != NULL) {
-            snprintf(q->proxy_host, sizeof(q->proxy_host), "%s", r->proxy_host);
-            q->proxy_port = r->proxy_port;
-            if (r->proxy_auth != NULL && (q->proxy_auth = strdup(r->proxy_auth)) == NULL) {
-                finish(q, HX_ERR_NOMEM, 0, false);
-                return;
-            }
+    }
+    if (r->proxy_host != NULL) {
+        hx_error error = set_proxy(q, r);
+        if (error != HX_OK) {
+            finish(q, error, 0, false);
+            return;
         }
     }
     hx_text key = hx_text_on(q->key, sizeof(q->key));
@@ -1194,13 +1246,17 @@ static void start(hx_client *c, const hx_request *r, struct hx_req *q) {
         hx_text_uint(&key, q->tls->id, 0);
         hx_text_str(&key, "/");
         hx_text_uint(&key, r->tls_cache, 0);
+        if (q->h3_offer) {
+            hx_text_str(&key, "/h3");
+        }
+    }
+    if (q->proxy_host[0]) {
+        hx_text_str(&key, "/");
+        hx_text_uint(&key, q->proxy_type, 0);
         hx_text_str(&key, "/");
         hx_text_str(&key, q->proxy_host);
         hx_text_str(&key, ":");
         hx_text_uint(&key, q->proxy_port, 0);
-        if (q->h3_offer) {
-            hx_text_str(&key, "/h3");
-        }
     }
     hx_h1_request h = {
         r->method,
@@ -1260,7 +1316,7 @@ static void connect_new(hx_client *c, struct hx_req *q) {
     struct addrinfo hints = {.ai_socktype = SOCK_STREAM, .ai_flags = AI_NUMERICHOST | AI_NUMERICSERV}, *ai = NULL;
     char port[8];
     snprintf(port, sizeof(port), "%u", target_port(q));
-    if (getaddrinfo(target_host(q), port, &hints, &ai) == 0) {
+    if (!socks_needs_address(q) && getaddrinfo(target_host(q), port, &hints, &ai) == 0) {
         open_for(c, q, ai);
         freeaddrinfo(ai);
     } else {
@@ -1534,23 +1590,134 @@ static int head_complete(const char *buf, size_t len) {
     return 0;
 }
 
-static void tunnel(conn *k) {
+static bool flush_out(conn *k) {
     while (k->out_sent < k->out.len) {
         ssize_t n = send(k->fd, k->out.data + k->out_sent, k->out.len - k->out_sent, MSG_NOSIGNAL);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             watch(k, HX_WRITE);
-            return;
+            return false;
         }
         if (n < 0 && errno == EINTR) {
             continue;
         }
         if (n < 0) {
             fail(k, HX_ERR_SEND, errno);
-            return;
+            return false;
         }
         k->out_sent += (size_t)n;
     }
     watch(k, HX_READ);
+    return true;
+}
+
+static void connected_through(conn *k);
+
+static bool socks_connect_request(conn *k, const struct hx_req *q) {
+    unsigned char head[4] = {5, 1, 0, 0};
+    unsigned char addr[16];
+    size_t addr_len = 0;
+    if (q->socks_resolved) {
+        const struct sockaddr *sa = (const struct sockaddr *)&q->socks_addr;
+        bool v6 = sa->sa_family == AF_INET6;
+        head[3] = v6 ? 4 : 1;
+        addr_len = v6 ? 16 : 4;
+        memcpy(addr,
+               v6 ? (const void *)&((const struct sockaddr_in6 *)sa)->sin6_addr
+                  : (const void *)&((const struct sockaddr_in *)sa)->sin_addr,
+               addr_len);
+    } else if (inet_pton(AF_INET, q->host, addr) == 1) {
+        head[3] = 1;
+        addr_len = 4;
+    } else if (inet_pton(AF_INET6, q->host, addr) == 1) {
+        head[3] = 4;
+        addr_len = 16;
+    } else {
+        head[3] = 3;
+    }
+    unsigned char port[2] = {(unsigned char)(q->port >> 8), (unsigned char)q->port};
+    unsigned char name_len = (unsigned char)strlen(q->host);
+    k->out.len = k->out_sent = 0;
+    return hx_buf_append(&k->out, (const char *)head, 4) &&
+           (head[3] == 3
+                ? hx_buf_append(&k->out, (const char *)&name_len, 1) && hx_buf_append(&k->out, q->host, name_len)
+                : hx_buf_append(&k->out, (const char *)addr, addr_len)) &&
+           hx_buf_append(&k->out, (const char *)port, 2);
+}
+
+static int socks_message_len(const unsigned char *b, size_t n, int step) {
+    if (step != 3) {
+        return n >= 2 ? 2 : 0;
+    }
+    if (n < 5) {
+        return 0;
+    }
+    return b[3] == 1 ? 10 : b[3] == 4 ? 22 : b[3] == 3 ? 7 + b[4] : -1;
+}
+
+static void socks(conn *k) {
+    struct hx_req *q = k->req;
+    for (;;) {
+        if (!flush_out(k)) {
+            return;
+        }
+        if (k->tunnel_len == k->rcap) {
+            fail(k, HX_ERR_SOCKS, 0);
+            return;
+        }
+        ssize_t n = recv(k->fd, k->rbuf + k->tunnel_len, k->rcap - k->tunnel_len, 0);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            return;
+        }
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            fail(k, n == 0 ? HX_ERR_SOCKS : HX_ERR_RECEIVE, n == 0 ? 0 : errno);
+            return;
+        }
+        k->tunnel_len += (size_t)n;
+        const unsigned char *b = (const unsigned char *)k->rbuf;
+        int len = socks_message_len(b, k->tunnel_len, k->socks_step);
+        if (len == 0 || (len > 0 && k->tunnel_len < (size_t)len)) {
+            continue;
+        }
+        if (len < 0 || k->tunnel_len != (size_t)len || b[0] != (k->socks_step == 2 ? 1 : 5)) {
+            fail(k, HX_ERR_SOCKS, 0);
+            return;
+        }
+        k->tunnel_len = 0;
+        bool ok = true;
+        if (k->socks_step == 1 && b[1] == 2 && q->socks_login != NULL) {
+            k->socks_step = 2;
+            k->out.len = k->out_sent = 0;
+            ok = hx_buf_append(&k->out, q->socks_login, q->socks_login_len);
+        } else if ((k->socks_step == 1 && b[1] == 0) || (k->socks_step == 2 && b[1] == 0)) {
+            k->socks_step = 3;
+            ok = socks_connect_request(k, q);
+        } else if (k->socks_step == 3 && b[1] == 0) {
+            k->socks_step = 0;
+            k->out.len = k->out_sent = 0;
+            connected_through(k);
+            return;
+        } else {
+            fail(k, HX_ERR_SOCKS, k->socks_step == 3 ? b[1] : 0);
+            return;
+        }
+        if (!ok) {
+            fail(k, HX_ERR_NOMEM, 0);
+            return;
+        }
+    }
+}
+
+static void tunnel(conn *k) {
+    if (k->socks_step != 0) {
+        socks(k);
+        return;
+    }
+    if (!flush_out(k)) {
+        return;
+    }
     for (;;) {
         if (k->tunnel_len == k->rcap) {
             fail(k, HX_ERR_TUNNEL, 0);
@@ -1608,6 +1775,21 @@ static void connected(conn *k) {
     k->attempt_deadline = 0;
     struct hx_req *q = k->req;
     q->times[HX_T_CONNECT] = now(k->client);
+    if (q->proxy_host[0] && q->proxy_type != HX_PROXY_HTTP) {
+        static const char offer[] = {5, 1, 0}, offer_login[] = {5, 2, 0, 2};
+        k->out.len = k->out_sent = 0;
+        bool ok = q->socks_login != NULL ? hx_buf_append(&k->out, offer_login, sizeof(offer_login))
+                                         : hx_buf_append(&k->out, offer, sizeof(offer));
+        if (!ok) {
+            fail(k, HX_ERR_NOMEM, 0);
+            return;
+        }
+        k->state = CONN_TUNNEL;
+        k->tunnel_len = 0;
+        k->socks_step = 1;
+        socks(k);
+        return;
+    }
     if (k->tls != NULL && q->proxy_host[0]) {
         bool v6 = strchr(q->host, ':') != NULL;
         char line[600];
@@ -1629,10 +1811,15 @@ static void connected(conn *k) {
         tunnel(k);
         return;
     }
+    connected_through(k);
+}
+
+static void connected_through(conn *k) {
     if (k->tls != NULL) {
         start_tls(k);
         return;
     }
+    struct hx_req *q = k->req;
     q->times[HX_T_TLS] = q->times[HX_T_CONNECT];
     k->connect_deadline = 0;
     k->req = NULL;
